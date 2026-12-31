@@ -49,23 +49,24 @@ half4 main(float2 xy) {
   return half4(c * 1.06 + half3(l * smoothstep(0.55, 1.0, t) * 0.34), 1.0);
 }"""
 
-@RequiresApi(33) private fun lens(w: Float, h: Float, corner: Float, density: Float, blur: Float): androidx.compose.ui.graphics.RenderEffect {
-    val s = RuntimeShader(LENS); val r = minOf(corner, w / 2, h / 2); s.setFloatUniform("size", w, h); s.setFloatUniform("r", r); s.setFloatUniform("rim", minOf(20f * density, minOf(w, h) / 2)); s.setFloatUniform("pull", 26f * density)
+@RequiresApi(33) private fun lens(w: Float, h: Float, corner: Float, density: Float, blur: Float, bend: Float): androidx.compose.ui.graphics.RenderEffect {
+    val s = RuntimeShader(LENS); val r = minOf(corner, w / 2, h / 2); s.setFloatUniform("size", w, h); s.setFloatUniform("r", r); s.setFloatUniform("rim", minOf(20f * density, minOf(w, h) / 2)); s.setFloatUniform("pull", 47f * bend * density)
     return RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(s, "img"), RenderEffect.createBlurEffect(blur * density, blur * density, Shader.TileMode.CLAMP)).asComposeRenderEffect()
 }
 
 /** Liquid glass on Android 13+, frosted glass on 12, a plain tinted panel below that or when switched off. */
 @Composable fun Modifier.glass(shape: Shape, corner: Dp, tint: Color, blur: Float = 5f): Modifier {
-    val src = LocalGlass.current; val on = LocalLook.current.cfg.glass && Build.VERSION.SDK_INT >= 31 && src != null
-    if (!on) return clip(shape).background(tint.copy(alpha = maxOf(tint.alpha, .93f)))
+    val cfg = LocalLook.current.cfg; val worn = rememberWear(cfg.wear, cfg.wearPanels); val soft = blur * (.2f + cfg.glassBlur * 2.3f); val bend = cfg.glassBend; val tint = tint.copy(alpha = (tint.alpha * (.3f + 1.4f * cfg.glassTint)).coerceIn(0f, 1f))
+    val src = LocalGlass.current; val on = cfg.glass && Build.VERSION.SDK_INT >= 31 && src != null
+    if (!on) return clip(shape).background(tint.copy(alpha = maxOf(tint.alpha, .93f))).worn(worn)
     val layer = rememberGraphicsLayer(); var at by remember { mutableStateOf(Offset.Zero) }; val made = remember { arrayOfNulls<Any>(2) }
     return onGloballyPositioned { c -> src!!.coords?.takeIf { it.isAttached }?.let { at = it.localPositionOf(c, Offset.Zero) } }.clip(shape).drawBehind {
         src!!.tick.intValue
         if (size.minDimension < 1f) return@drawBehind
         layer.record(size = IntSize(size.width.toInt(), size.height.toInt())) { translate(-at.x, -at.y) { drawLayer(src.layer) } }
-        val key = listOf(size, corner, blur)
-        if (made[0] != key) { made[0] = key; made[1] = if (Build.VERSION.SDK_INT >= 33) lens(size.width, size.height, corner.toPx(), density, blur) else BlurEffect(16 * density, 16 * density, TileMode.Clamp) }
+        val key = listOf(size, corner, soft, bend)
+        if (made[0] != key) { made[0] = key; made[1] = if (Build.VERSION.SDK_INT >= 33) lens(size.width, size.height, corner.toPx(), density, soft, bend) else BlurEffect((4 + 34 * cfg.glassBlur) * density, (4 + 34 * cfg.glassBlur) * density, TileMode.Clamp) }
         layer.renderEffect = made[1] as androidx.compose.ui.graphics.RenderEffect; drawLayer(layer); drawRect(tint)
         drawOutline(shape.createOutline(size, layoutDirection, this), Brush.linearGradient(listOf(Color.White.copy(alpha = .42f), Color.White.copy(alpha = .06f), Color.White.copy(alpha = .2f))), style = Stroke(1.6.dp.toPx()))
-    }
+    }.worn(worn)
 }

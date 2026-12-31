@@ -29,6 +29,7 @@ sealed interface Page {
     data class Folder(val id: Int, val title: String) : Page
     data class Prefs(val what: String) : Page
     data class New(val channel: Boolean) : Page
+    data object Search : Page
 }
 
 /** Screens above the tabs. Each entry carries its own slide progress, so a finger can hold it anywhere. */
@@ -57,7 +58,6 @@ object Nav {
     private suspend fun snapshotFlowDone(e: Entry) { snapshotFlow { e.p.value }.first { it > .995f } }
     fun openRow(c: ChatUi) { if (c.forum) push(Page.Topics(c.id, c.title)) else open(c.id) }
     fun close(e: Entry, velocity: Float = 0f) { if (e.closing) return; e.closing = true
-        if (e.page is Page.Chat) VoicePlayer.stop()
         scope.launch { if (!wide) e.p.animateTo(0f, slide(), -velocity / 1200f); stack.remove(e); if (e.page is Page.Chat && stack.none { it.page is Page.Chat }) Tg.closeChat() } }
     fun back() { stack.lastOrNull { !it.closing }?.let { close(it) } }
     /** Runs [f] now and each time the person returns from a page. */
@@ -70,9 +70,10 @@ object Nav {
     Nav.scope = rememberCoroutineScope()
     LaunchedEffect(toast) { toast?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show(); Tg.toast.value = null } }
     LaunchedEffect(Unit) { if (Build.FINGERPRINT != "robolectric") { delay(4000); Updates.checkQuietly(ctx) } }
-    LaunchedEffect(cfg.theme) { if (cfg.theme == Theme.Ash) withContext(Dispatchers.Default) { loadArt(ctx) } }
+    LaunchedEffect(look.bg) { (ctx as? android.app.Activity)?.window?.let { w -> androidx.core.view.WindowCompat.getInsetsController(w, w.decorView).run { isAppearanceLightStatusBars = look.light; isAppearanceLightNavigationBars = look.light } } }
+    LaunchedEffect(cfg.theme, look.bar) { if (look.bar == Bar.Cigarette || cfg.theme == Theme.Ash) withContext(Dispatchers.Default) { loadArt(ctx) } }
     CompositionLocalProvider(LocalLook provides look, LocalContentColor provides look.text) { MaterialTheme(darkColorScheme(primary = look.accent, surface = look.panel, background = look.bg)) {
-        Surface(color = look.bg, contentColor = look.text) { AnimatedContent(auth == Auth.Ready, transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(250)) }, label = "auth") { if (it) Main() else AuthScreen(auth) }; ViewerHost() }
+        Surface(color = look.bg, contentColor = look.text) { AnimatedContent(auth == Auth.Ready, transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(250)) }, label = "auth") { if (it) Main() else AuthScreen(auth) }; ViewerHost(); if (auth == Auth.Ready) { PlayerHost(); StoryHost(); StoryMakerHost() }; BeatHost(); ThemeAsk() }
         val link by Nav.pendingProxy.collectAsState(); link?.let { ProxyConfirm(it) { Nav.pendingProxy.value = null } }
     } }
 }
@@ -90,7 +91,7 @@ object Nav {
             Box(Modifier.width(1.dp).fillMaxHeight().background(look.line.copy(alpha = .6f)))
             Box(Modifier.weight(.56f).fillMaxHeight()) {
                 AnimatedContent(Nav.stack.lastOrNull(), transitionSpec = { (fadeIn(tween(220)) + scaleIn(soft(), .97f)) togetherWith fadeOut(tween(120)) }, label = "pane") { e ->
-                    if (e == null) { Backdrop(Place.Chat); Box(Modifier.fillMaxSize().padding(24.dp), Alignment.BottomCenter) { T("Выбери чат слева", 16f, look.sub, Modifier.navigationBarsPadding()) } }
+                    if (e == null) { Backdrop(Place.Chat); Box(Modifier.fillMaxSize().padding(24.dp), Alignment.BottomCenter) { T(tr("Выбери чат слева"), 16f, look.sub, Modifier.navigationBarsPadding()) } }
                     else { BackHandler(!e.closing) { Nav.close(e) }; PageView(e.page, if (e.page is Page.Chat && Nav.stack.size < 2) null else ({ Nav.close(e) })) } } }
         } else {
             Box(Modifier.fillMaxSize().under { Nav.stack.firstOrNull()?.p?.value ?: 0f }) { Home() }
@@ -107,6 +108,7 @@ object Nav {
     is Page.Folder -> ArchivePage(p, back)
     is Page.Prefs -> PrefsPage(p.what, back)
     is Page.New -> NewChatPage(p.channel, back)
+    is Page.Search -> SearchPage(back)
 }
 
 @Composable fun Home() {
@@ -116,16 +118,16 @@ object Nav {
         Box(Modifier.fillMaxSize().glassSource(glass, l.cfg.glass)) {
             val b by animateFloatAsStateSoft(if (tab == Tab.Chats) 1f else 0f); if (b < 1f) Backdrop(Place.Plain); if (b > 0f) Backdrop(Place.List, Modifier.fillMaxSize().graphicsLayer { alpha = b })
             AnimatedContent(tab, transitionSpec = { val d = if (targetState.ordinal > initialState.ordinal) 1 else -1; (slideInHorizontally(soft()) { it / 5 * d } + fadeIn(tween(180))) togetherWith (slideOutHorizontally(soft()) { -it / 5 * d } + fadeOut(tween(110))) }, label = "tab") { t ->
-                when (t) { Tab.Chats -> ChatsTab(pager); Tab.People -> PeopleTab(); Tab.Search -> SearchTab(); Tab.Prefs -> PrefsTab() } }
+                when (t) { Tab.Chats -> ChatsTab(pager); Tab.People -> PeopleTab(); Tab.Prefs -> PrefsTab(); Tab.Me -> MyProfile() } }
             // Rows fade out under the dock instead of fighting with it.
-            if (!ime) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(dockSpace()).background(Brush.verticalGradient(0f to Color.Transparent, .5f to l.bg.copy(alpha = .8f), 1f to l.bg)))
+            if (!ime) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(dockSpace()).background(Brush.verticalGradient(0f to Color.Transparent, .34f to l.bg.copy(alpha = .84f), .6f to l.bg.copy(alpha = .96f), 1f to l.bg)))
         }
         CompositionLocalProvider(LocalGlass provides glass) {
             AnimatedVisibility(!ime, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(soft()) { it }, exit = slideOutVertically(tween(140)) { it }) { Column {
                 if (tab == Tab.Chats && l.ash) FolderBar(pager, Modifier.padding(bottom = 10.dp)); Dock(tab, onTab = { Nav.tab.value = it }) { compose = true } } }
         }
     }
-    if (compose) Sheet({ compose = false }) { Title("Новое сообщение", 26f, Modifier.padding(12.dp))
-        GhostBtn("Написать контакту", Ic.People, Modifier.fillMaxWidth()) { compose = false; Nav.tab.value = Tab.People }; GhostBtn("Создать группу", Ic.Chat, Modifier.fillMaxWidth()) { compose = false; Nav.push(Page.New(false)) }; GhostBtn("Создать канал", Ic.Megaphone, Modifier.fillMaxWidth()) { compose = false; Nav.push(Page.New(true)) } }
+    if (compose) Sheet({ compose = false }) { Title(tr("Новое сообщение"), 26f, Modifier.padding(12.dp))
+        GhostBtn(tr("Написать контакту"), Ic.People, Modifier.fillMaxWidth()) { compose = false; Nav.tab.value = Tab.People }; GhostBtn(tr("Создать группу"), Ic.Chat, Modifier.fillMaxWidth()) { compose = false; Nav.push(Page.New(false)) }; GhostBtn(tr("Создать канал"), Ic.Megaphone, Modifier.fillMaxWidth()) { compose = false; Nav.push(Page.New(true)) } }
 }
 @Composable fun animateFloatAsStateSoft(v: Float) = androidx.compose.animation.core.animateFloatAsState(v, tween(260), label = "f")

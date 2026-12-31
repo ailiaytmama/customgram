@@ -155,17 +155,20 @@ fun chainPeriod(c: Cfg) = chainWidth(c) * (150f / 90f)
 }
 
 enum class Place { List, Chat, Plain }
+/** Everything behind the content: scene of the theme or an own one, then weather, then wear. */
 @Composable fun Backdrop(place: Place, modifier: Modifier = Modifier.fillMaxSize()) {
-    val look = LocalLook.current; val c = look.cfg
-    Box(modifier.background(look.bg)) {
-        when {
+    val look = LocalLook.current; val c = look.cfg; val b = if (place == Place.Chat || c.sameBack && c.chat.kind != Back.THEME) c.chat else c.list; val worn = rememberWear(c.wear)
+    Box(modifier.then(if (worn.isEmpty()) Modifier else Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.worn(worn)).background(look.bg)) {
+        if (b.kind != Back.THEME) { OwnScene(b, look); if (place == Place.Plain) Box(Modifier.fillMaxSize().background(look.bg.copy(alpha = .55f))) }
+        else when {
             look.ash && place == Place.Chat -> { Street(Modifier.fillMaxSize(), c, true); Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xAA000000), .2f to Color.Transparent, .5f to Color(0x22000000), 1f to Color(0xB0000000)))) }
             look.ash && place == Place.List -> { Street(Modifier.fillMaxWidth().height(430.dp), c, true)
                 Box(Modifier.fillMaxWidth().height(431.dp).background(Brush.verticalGradient(0f to Color(0x99000000), .2f to Color(0x22000000), .42f to look.bg.copy(alpha = .5f), .66f to look.bg.copy(alpha = .95f), 1f to look.bg))) }
             look.ash -> { Image(painterResource(R.drawable.street_blur), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop); Box(Modifier.fillMaxSize().background(look.bg.copy(alpha = .84f))) }
-            look.pendant -> { Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xFF151C2D), .4f to Color(0xFF0C111E), 1f to Color(0xFF05070D))))
+            look.pendant -> { Box(Modifier.fillMaxSize().background(if ("bg" in c.colors) Brush.verticalGradient(listOf(lerp(look.bg, Color.White, .08f), look.bg)) else Brush.verticalGradient(0f to Color(0xFF151C2D), .4f to Color(0xFF0C111E), 1f to Color(0xFF05070D))))
                 if (place == Place.Chat) Necklace(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 58.dp)) }
             else -> OwnBack(Modifier.fillMaxSize(), look)
         }
+        if (c.fx.isNotEmpty() && !c.fxFront && place != Place.Plain) Effects(c.fx, c.fxSpeed, c.motion, look.accent)
     }
 }

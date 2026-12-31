@@ -1,5 +1,6 @@
 package app.customgram
 
+import app.customgram.ui.tr
 import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
@@ -21,12 +22,12 @@ import app.customgram.ui.Style
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        Style.load(this); Notify.channels(this)
+        Style.load(this); app.customgram.ui.Words.load(this); app.customgram.core.Play.init(this); Notify.channels(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = Tg.setForeground(true)
             override fun onStop(owner: LifecycleOwner) = Tg.setForeground(false)
         })
-        if (Build.FINGERPRINT != "robolectric") Tg.start(this)
+        if (BuildConfig.DEMO) Class.forName("app.customgram.Demo").getMethod("start", Context::class.java).invoke(null, this) else if (Build.FINGERPRINT != "robolectric") Tg.start(this)
     }
     companion object {
         val VERSION: String = BuildConfig.VERSION_NAME
@@ -43,7 +44,7 @@ class App : Application() {
 class LinkService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
-        val n = NotificationCompat.Builder(this, "link").setSmallIcon(R.drawable.ic_stat).setContentTitle("Customgram на связи").setOngoing(true).setSilent(true)
+        val n = NotificationCompat.Builder(this, "link").setSmallIcon(R.drawable.ic_stat).setContentTitle(tr("Customgram на связи")).setOngoing(true).setSilent(true)
             .setContentIntent(Notify.openIntent(this, 0)).build()
         runCatching { ServiceCompat.startForeground(this, 1, n, if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0) }.onFailure { stopSelf() }
         return START_STICKY
@@ -64,17 +65,17 @@ object Notify {
     private val threads = HashMap<Long, NotificationCompat.MessagingStyle>()
     fun channels(c: Context) {
         val m = c.getSystemService(NotificationManager::class.java)
-        m.createNotificationChannel(NotificationChannel("msg", "Сообщения", NotificationManager.IMPORTANCE_HIGH))
-        m.createNotificationChannel(NotificationChannel("link", "Связь в фоне", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        m.createNotificationChannel(NotificationChannel("msg", tr("Сообщения"), NotificationManager.IMPORTANCE_HIGH))
+        m.createNotificationChannel(NotificationChannel("link", tr("Связь в фоне"), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
     }
-    fun openIntent(c: Context, chat: Long): PendingIntent = PendingIntent.getActivity(c, chat.hashCode(), Intent(c, MainActivity::class.java).setAction("chat$chat").putExtra("chat", chat).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    fun openIntent(c: Context, chat: Long): PendingIntent = PendingIntent.getActivity(c, chat.hashCode(), Intent(c, MainActivity::class.java).setAction("chat${chat}").putExtra("chat", chat).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     @Synchronized fun message(c: Context, chat: Long, title: String, from: String?, text: String) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(c, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val s = threads.getOrPut(chat) { NotificationCompat.MessagingStyle(Person.Builder().setName("Ты").build()) }
+        val s = threads.getOrPut(chat) { NotificationCompat.MessagingStyle(Person.Builder().setName(tr("Ты")).build()) }
         s.isGroupConversation = from != null; s.conversationTitle = if (from != null) title else null
         s.addMessage(text, System.currentTimeMillis(), Person.Builder().setName((from ?: title).ifBlank { "Customgram" }).build())
-        val reply = NotificationCompat.Action.Builder(R.drawable.ic_stat, "Ответить", PendingIntent.getBroadcast(c, chat.hashCode(), Intent(c, ReplyReceiver::class.java).putExtra("chat", chat), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE))
-            .addRemoteInput(RemoteInput.Builder("text").setLabel("Сообщение").build()).build()
+        val reply = NotificationCompat.Action.Builder(R.drawable.ic_stat, tr("Ответить"), PendingIntent.getBroadcast(c, chat.hashCode(), Intent(c, ReplyReceiver::class.java).putExtra("chat", chat), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE))
+            .addRemoteInput(RemoteInput.Builder("text").setLabel(tr("Сообщение")).build()).build()
         NotificationManagerCompat.from(c).notify(chat.toString(), 2, NotificationCompat.Builder(c, "msg").setSmallIcon(R.drawable.ic_stat).setStyle(s).setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setPriority(NotificationCompat.PRIORITY_HIGH).setColor(0xFF8D1A29.toInt()).setContentIntent(openIntent(c, chat)).addAction(reply).build())
     }

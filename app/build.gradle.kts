@@ -3,6 +3,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
     id("io.github.takahirom.roborazzi")
 }
 val api = Properties().apply { rootProject.file("secrets.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
@@ -14,16 +15,19 @@ android {
         applicationId = "app.customgram"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2"
-        ndk { abiFilters += "arm64-v8a" }
+        versionCode = 3
+        versionName = "0.3"
         // Telegram API keys come from secrets.properties, which is never committed.
+        buildConfigField("boolean", "DEMO", "false")
         buildConfigField("int", "API_ID", api.getProperty("api_id", "0")); buildConfigField("String", "API_HASH", "\"${api.getProperty("api_hash", "")}\"")
     }
     signingConfigs { if (ks.isNotEmpty()) create("rel") {
         storeFile = rootProject.file(ks.getProperty("file")); storePassword = ks.getProperty("pass"); keyAlias = "customgram"; keyPassword = ks.getProperty("pass")
     } }
-    buildTypes { release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); if (ks.isNotEmpty()) signingConfig = signingConfigs.getByName("rel") } }
+    buildTypes { release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); if (ks.isNotEmpty()) signingConfig = signingConfigs.getByName("rel"); ndk { abiFilters += "arm64-v8a" } }
+        debug { ndk { abiFilters += "arm64-v8a" } }
+        // Same optimised code with invented chats and no account, for checks on an emulator. See src/demo.
+        create("demo") { initWith(getByName("release")); applicationIdSuffix = ".demo"; matchingFallbacks += "release"; buildConfigField("boolean", "DEMO", "true"); buildConfigField("int", "API_ID", "0"); buildConfigField("String", "API_HASH", "\"\""); proguardFiles("src/demo/proguard.pro"); ndk { abiFilters.clear(); abiFilters += "x86_64" } } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
@@ -44,10 +48,12 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-session:1.8.0")
+    implementation("androidx.media3:media3-transformer:1.8.0")
+    implementation("androidx.media3:media3-effect:1.8.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("androidx.camera:camera-camera2:1.5.1")
     implementation("androidx.camera:camera-lifecycle:1.5.1")
-    implementation("androidx.camera:camera-video:1.5.1")
-    implementation("androidx.camera:camera-view:1.5.1")
     implementation("com.airbnb.android:lottie-compose:6.7.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")

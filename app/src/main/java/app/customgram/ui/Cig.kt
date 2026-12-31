@@ -61,17 +61,18 @@ fun loadArt(ctx: Context): CigArt = art ?: run {
 }
 
 /** The input field is the cigarette itself: filter, paper that burns away, ember and ash. */
-@Composable fun Cigarette(s: CigState, live: Boolean, modifier: Modifier, tube: Dp = 52.dp, content: @Composable RowScope.() -> Unit) {
+@Composable fun Cigarette(s: CigState, live: Boolean, modifier: Modifier, tube: Dp = 52.dp, tall: () -> Dp = { tube }, content: @Composable RowScope.() -> Unit) {
     val a = rememberArt(); val filter = ImageBitmap.imageResource(R.drawable.cig_filter); val paper = ImageBitmap.imageResource(R.drawable.cig_paper); val tip = ImageBitmap.imageResource(R.drawable.ash_tip); val clock = rememberClock(live)
     val k0 = with(androidx.compose.ui.platform.LocalDensity.current) { tube.toPx() / 180f }
     Row(modifier.onSizeChanged { s.width = it.width; s.scale = k0 }.drawBehind {
-        val t = clock.value; val k = tube.toPx() / 180f; val h = (228 * k); val top = (size.height - h) / 2; val e = s.enter.value
+        val t = clock.value; val k = tube.toPx() / 180f; val h = 228 * tall().toPx() / 180f; val top = (size.height - h) / 2; val e = s.enter.value
         val full = size.width - (CigState.REST + 14) * k; val front = full - s.burned * k
         translate(-size.width * (1f - e) * .55f, 0f) {
             fun img(i: ImageBitmap, sx: Int, sy: Int, sw: Int, sh: Int, x: Float, y: Float, w: Float, hh: Float, al: Float = 1f, m: BlendMode = BlendMode.SrcOver) = drawImage(i, IntOffset(sx, sy), IntSize(sw, sh), IntOffset(x.roundToInt(), y.roundToInt()), IntSize(w.roundToInt(), hh.roundToInt()), al * e, blendMode = m, filterQuality = FilterQuality.Medium)
-            val fw = 330 * k; val seam = front - 128 * k
-            if (seam > fw) img(paper, 40, 0, min(1340, ((seam - fw) / k).toInt() + 2), 228, fw - 1, top, min(1340 * k, seam - fw + 2 * k), h)
-            img(filter, 0, 0, 330, 228, 0f, top, fw, h)
+            val fw = 330 * k; val seam = front - 60 * k
+            // Paper runs under both neighbours; their edges fade into it, so no joint is visible.
+            if (seam > fw) { var x = fw - 24 * k; while (x < seam) { val part = min(1300 * k, seam - x); img(paper, 60, 0, (part / k).toInt().coerceIn(1, 1300), 228, x, top, part + 1, h); x += part } }
+            drawIntoCanvas { c -> c.saveLayer(Rect(0f, top - 4, fw + 2, top + h + 4), Paint()) }; img(filter, 0, 0, 330, 228, 0f, top, fw, h); drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), fw - 26 * k, fw - 6 * k), Offset(0f, top - 4), Size(fw + 2, h + 8), blendMode = BlendMode.DstIn); drawIntoCanvas { it.restore() }
             if (a == null) return@translate
             val pos = s.burned / 9f; val i = floor(pos).toInt(); val f = pos - i; val x0 = full - 146 * k; val end = front + s.ash * k
             // Relief is fixed to the cigarette, so neighbouring frames line up and only the burn front moves between them.
@@ -79,6 +80,7 @@ fun loadArt(ctx: Context): CigArt = art ?: run {
             drawIntoCanvas { c -> c.saveLayer(Rect(front - 150 * k, top - 4, end + 2, top + h + 4), Paint()) }
             clipRect(front - 128 * k, top - 4, floor(end) - 1f, top + h + 4) { head(i, 1f); if (f > .01f) head(i + 1, f) }
             img(tip, 0, 0, 96, 228, end - 96 * k, top, 96 * k, h, 1f, BlendMode.Modulate)
+            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), front - 124 * k, front - 70 * k), Offset(front - 150 * k, top - 4), Size(end - front + 156 * k, h + 8), blendMode = BlendMode.DstIn)
             drawIntoCanvas { it.restore() }
             val breath = .60f + .10f * sin(t * 1.7f) + .06f * sin(t * 4.3f + 1f) + .04f * sin(t * 11f); val heat = (breath + .55f * s.level + .5f * s.flare).coerceIn(0f, 1.15f)
             fun glow(n: Int, al: Float) { val q = ((n % 32) + 32) % 32; img(a.glow, (q % 8) * 200, (q / 8) * 152, 200, 152, x0 - n * 9 * k + 40 * k, top, 300 * k, h, min(1f, al * heat), BlendMode.Plus) }

@@ -28,9 +28,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-fun <T> soft() = spring<T>(dampingRatio = .86f, stiffness = 420f)
-fun <T> bouncy() = spring<T>(dampingRatio = .55f, stiffness = 520f)
-fun <T> slide() = spring<T>(dampingRatio = 1f, stiffness = 480f)
+private val pace get() = Style.cfg.value.tempo.let { it * it }
+fun <T> soft() = spring<T>(dampingRatio = .86f, stiffness = 420f * pace)
+fun <T> bouncy() = spring<T>(dampingRatio = (.93f - .76f * Style.cfg.value.bounce).coerceIn(.2f, 1f), stiffness = 520f * pace)
+fun <T> slide() = spring<T>(dampingRatio = 1f, stiffness = 480f * pace)
 
 /** Press sinks under the finger and springs back. */
 fun Modifier.tap(label: String? = null, long: (() -> Unit)? = null, depth: Float = .94f, enabled: Boolean = true, onClick: () -> Unit) = composed {
@@ -58,12 +59,12 @@ fun Modifier.hDrag(dir: Int, key: Any? = Unit, enabled: () -> Boolean = { true }
 
 /** A screen that slides over the previous one and follows the finger back. */
 @Composable fun SlidePage(entry: Nav.Entry, top: Boolean, content: @Composable () -> Unit) {
-    val scope = rememberCoroutineScope(); val p = entry.p
+    val scope = rememberCoroutineScope(); val p = entry.p; val kind = Style.cfg.collectAsState().value.enter; var hand by remember { mutableStateOf(false) }
     LaunchedEffect(entry) { withFrameNanos {}; withFrameNanos {}; p.animateTo(1f, slide()) }
     PredictiveBackHandler(top && !entry.closing) { flow -> try { flow.collect { p.snapTo(1f - it.progress * .28f) }; Nav.close(entry) } catch (e: CancellationException) { scope.launch { p.animateTo(1f, soft()) }; throw e } }
     var w by remember { mutableIntStateOf(1) }
-    Box(Modifier.fillMaxSize().onSizeChanged { w = maxOf(1, it.width) }.graphicsLayer { translationX = size.width * (1f - p.value); shadowElevation = if (p.value < 1f) 24f else 0f }
-        .hDrag(1, entry, { top && !entry.closing }, onEnd = { v -> if (v > 900f || p.value < .62f && v > -300f) Nav.close(entry, v) else scope.launch { p.animateTo(1f, soft()) } }) { d -> scope.launch { p.snapTo((p.value - d / w).coerceIn(0f, 1f)) } }) { content() }
+    Box(Modifier.fillMaxSize().onSizeChanged { w = maxOf(1, it.width) }.graphicsLayer { val x = p.value; if (hand) { translationX = size.width * (1f - x); shadowElevation = if (x < 1f) 24f else 0f } else when (kind) { Enter.Slide -> { translationX = size.width * (1f - x); shadowElevation = if (x < 1f) 24f else 0f }; Enter.Zoom -> { alpha = x.coerceIn(0f, 1f); scaleX = .86f + .14f * x; scaleY = scaleX }; Enter.Rise -> { translationY = size.height * (1f - x) }; Enter.Fade -> alpha = x.coerceIn(0f, 1f); Enter.Turn -> { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f); rotationY = -78f * (1f - x); alpha = (x * 2f).coerceIn(0f, 1f); cameraDistance = 18f * density } } }
+        .hDrag(1, entry, { top && !entry.closing }, onStart = { hand = true }, onEnd = { v -> if (v > 900f || p.value < .62f && v > -300f) Nav.close(entry, v) else scope.launch { p.animateTo(1f, soft()); hand = false } }) { d -> scope.launch { p.snapTo((p.value - d / w).coerceIn(0f, 1f)) } }) { content() }
 }
 /** The screen underneath drifts and darkens while another one covers it. */
 fun Modifier.under(cover: () -> Float) = graphicsLayer { translationX = -size.width * .24f * cover() }.drawWithContent { val c = cover(); if (c < 1f) { drawContent(); if (c > 0f) drawRect(Color.Black.copy(alpha = .45f * c)) } }

@@ -1,16 +1,13 @@
 package app.customgram.ui
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.util.Rational
+import android.graphics.SurfaceTexture
 import android.view.Surface
-import androidx.camera.core.*
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.lifecycle.awaitInstance
-import androidx.camera.video.*
-import androidx.camera.view.PreviewView
+import android.view.TextureView
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
@@ -23,46 +20,64 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.customgram.core.*
 import kotlinx.coroutines.*
 import java.io.File
+import kotlin.math.*
 
-/** Records a square video for a round message. The camera can be flipped while recording. */
-@Stable class NoteCam {
+/** Records a round message: either camera or both at once, with pauses and camera changes on the way. */
+@Stable class NoteCam(front: Boolean, dual: Boolean) {
     var rolling by mutableStateOf(false); private set
-    var front by mutableStateOf(true); private set
+    var paused by mutableStateOf(false); private set
+    var front by mutableStateOf(front); private set
+    var dual by mutableStateOf(dual); private set
     var done by mutableStateOf(false); private set
-    private var rec: Recording? = null; private var provider: ProcessCameraProvider? = null; private var file: File? = null; private var after: ((File, Int, Int) -> Unit)? = null; private var keep = false; private var t0 = 0L
-    private val capture = VideoCapture.withOutput(androidx.camera.video.Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.SD, FallbackStrategy.higherQualityOrLowerThan(Quality.SD))).setTargetVideoEncodingBitRate(1_400_000).build())
-    private val preview = Preview.Builder().build()
+    val rig = Rig(480, 480, false, 1_700_000); private val eyes = Eyes(rig, false); private var file: File? = null; private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main); private var where: Pair<Context, LifecycleOwner>? = null
+    val seconds get() = rig.seconds; val level get() = rig.level
 
-    suspend fun start(ctx: Context, owner: LifecycleOwner, view: PreviewView) {
-        try { val p = ProcessCameraProvider.awaitInstance(ctx); provider = p; preview.surfaceProvider = view.surfaceProvider; bind(owner); if (!done) roll(ctx) } catch (e: CancellationException) { throw e } catch (e: Exception) { Tg.toast.value = "Камера сейчас недоступна"; end() }
-    }
-    private fun bind(owner: LifecycleOwner) { val p = provider ?: return; val sel = if (front && p.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA; p.unbindAll()
-        p.bindToLifecycle(owner, sel, UseCaseGroup.Builder().setViewPort(ViewPort.Builder(Rational(1, 1), Surface.ROTATION_0).setScaleType(ViewPort.FILL_CENTER).build()).addUseCase(preview).addUseCase(capture).build()) }
-    fun flip(owner: LifecycleOwner) { front = !front; runCatching { bind(owner) } }
-    @OptIn(ExperimentalPersistentRecording::class) @SuppressLint("MissingPermission")
-    private fun roll(ctx: Context) { val f = File(ctx.filesDir, "out/${System.nanoTime()}").apply { mkdirs() }.let { File(it, "note.mp4") }; file = f
-        rec = capture.output.prepareRecording(ctx, FileOutputOptions.Builder(f).build()).withAudioEnabled().asPersistentRecording().start(ContextCompat.getMainExecutor(ctx)) { e -> if (e is VideoRecordEvent.Start) { rolling = true; t0 = System.currentTimeMillis() } else if (e is VideoRecordEvent.Finalize) deliver() } }
-    fun stop(send: Boolean, then: (File, Int, Int) -> Unit) { keep = send && rolling && System.currentTimeMillis() - t0 > 700; after = then; if (rec == null) end() else rec?.stop(); rolling = false; done = true }
-    private fun deliver() { val f = file; val a = after; end(); if (!keep || f == null || a == null) { f?.delete(); return }
-        Attach.scope.launch { runCatching { val (w, h, s) = Attach.videoSize(f); if (w != h) error("not square: $w×$h"); a(f, w, maxOf(1, s)) }.onFailure { Tg.toast.value = "Кружок записать не получилось" } } }
-    private fun end() { runCatching { provider?.unbindAll() }; provider = null; rec = null; rolling = false; done = true }
-    fun cancel() { keep = false; rec?.stop() ?: end(); done = true }
+    suspend fun start(ctx: Context, owner: LifecycleOwner) { where = ctx to owner; rig.onError = { Tg.toast.value = it; scope.launch { end() } }
+        try { if (!eyes.bind(ctx, owner, front, dual)) { lone(); eyes.bind(ctx, owner, front, false) }; if (done) return
+            val f = File(ctx.filesDir, "out/${System.nanoTime()}").apply { mkdirs() }.let { File(it, "note.mp4") }; file = f; rig.record(f, true) { ok -> scope.launch { if (ok) rolling = true else { Tg.toast.value = tr("Запись не началась. Попробуй ещё раз"); end() } } }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.e("NoteCam", "start", e); Tg.toast.value = tr("Камера сейчас недоступна"); end() } }
+    private fun lone() { dual = false; Tg.toast.value = tr("Этот телефон не умеет снимать двумя камерами сразу. Снимаю одной") }
+    fun flip() { front = !front; if (dual) rig.swap = front else rebind() }
+    fun both() { dual = !dual; if (!dual) rig.swap = false; rebind() }
+    private fun rebind() { val (c, o) = where ?: return; scope.launch { runCatching { if (!eyes.bind(c, o, front, dual)) { lone(); eyes.bind(c, o, front, false) } }.onFailure { Tg.toast.value = tr("Не получилось сменить камеру") } } }
+    fun pause() { paused = !paused; rig.pause(paused) }
+    fun stop(send: Boolean, then: (File, Int, Int) -> Unit) { if (done) return; val f = file; val keep = send && rolling; rolling = false; done = true
+        rig.stop { s -> end(); if (keep && f != null && s != null && s > .7f) then(f, 480, maxOf(1, s.roundToInt()).coerceAtMost(60)) else { f?.delete(); if (keep) Tg.toast.value = if (s == null) tr("Кружок записать не получилось") else tr("Слишком коротко") } } }
+    private fun end() { done = true; rolling = false; scope.launch { eyes.close(); rig.release() } }
+    fun cancel() { if (!done) stop(false) { _, _, _ -> } }
 }
+
+/** Live picture of the mixer. */
+@Composable fun RigView(rig: Rig, modifier: Modifier) { val ctx = LocalContext.current; val conf = androidx.compose.ui.platform.LocalConfiguration.current; LaunchedEffect(conf) { rig.turn = runCatching { ctx.display?.rotation }.getOrNull() ?: 0 }
+    AndroidView({ c -> TextureView(c).apply { surfaceTextureListener = object : TextureView.SurfaceTextureListener { var s: Surface? = null
+        override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { s = Surface(t).also { rig.screen(it, w, h) } }
+        override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) { rig.resize(w, h) }
+        override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { val x = s; rig.noScreen { x?.release(); t.release() }; return false }
+        override fun onSurfaceTextureUpdated(t: SurfaceTexture) {} } } }, modifier) }
 
 @Composable fun NoteOverlay(c: NoteCam, progress: () -> Float, l: Look, onGone: () -> Unit) {
-    val ctx = LocalContext.current; val owner = LocalLifecycleOwner.current; val z = remember { Animatable(0f) }; val view = remember { PreviewView(ctx).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE; scaleType = PreviewView.ScaleType.FILL_CENTER } }; val hot = if (l.ash) Color(0xFFFF7A33) else lerp(l.accent, Color.White, .25f); val spin = remember { Animatable(0f) }; val scope = rememberCoroutineScope()
-    LaunchedEffect(c) { launch { z.animateTo(1f, spring(.68f, 300f)) }; c.start(ctx, owner, view) }; LaunchedEffect(c.done) { if (c.done) { z.animateTo(0f, tween(180)); onGone() } }; DisposableEffect(c) { onDispose { if (!c.done) c.cancel() } }
-    androidx.compose.ui.window.Popup(Alignment.TopCenter, properties = androidx.compose.ui.window.PopupProperties(clippingEnabled = false)) { BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight(.82f).graphicsLayer { alpha = z.value.coerceIn(0f, 1f) }, Alignment.Center) { val side = minOf(maxWidth - 56.dp, 380.dp)
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0xD9000000), Color(0xB0000000), Color.Transparent))))
-        Box(Modifier.size(side).graphicsLayer { scaleX = .4f + .6f * z.value; scaleY = scaleX; rotationY = spin.value; cameraDistance = 14f * density }) { AndroidView({ view }, Modifier.fillMaxSize().padding(9.dp).clip(CircleShape).background(Color(0xFF111111)))
-            Canvas(Modifier.fillMaxSize()) { val w = 4.5f * density; val a = 360f * progress().coerceIn(0f, 1f); val tl = Offset(w, w); val s = Size(size.width - 2 * w, size.height - 2 * w); drawArc(Color(0x33FFFFFF), 0f, 360f, false, tl, s, style = Stroke(w)); drawArc(hot, -90f, a, false, tl, s, style = Stroke(w, cap = StrokeCap.Round))
-                val r = s.width / 2; val t = Math.toRadians((a - 90).toDouble()); val p = Offset(center.x + r * kotlin.math.cos(t).toFloat(), center.y + r * kotlin.math.sin(t).toFloat()); drawCircle(Brush.radialGradient(listOf(hot.copy(alpha = .8f), Color.Transparent), p, 18 * density), 18 * density, p) } }
-        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp)) { CompositionLocalProvider(LocalGlass provides null) { RoundBtn(Ic.Flip, "Сменить камеру") { scope.launch { spin.animateTo(90f, tween(140)); c.flip(owner); spin.snapTo(-90f); spin.animateTo(0f, tween(220)) } } } }
+    val ctx = LocalContext.current; val owner = LocalLifecycleOwner.current; val z = remember { Animatable(0f) }; val hot = if (l.ash) Color(0xFFFF7A33) else lerp(l.accent, Color.White, .25f); val spin = remember { Animatable(0f) }; val scope = rememberCoroutineScope(); val cuts = remember { mutableStateListOf<Float>() }
+    LaunchedEffect(c) { launch { z.animateTo(1f, spring(.68f, 300f)) }; c.start(ctx, owner) }; LaunchedEffect(c.done) { if (c.done) { z.animateTo(0f, tween(180)); onGone() } }; DisposableEffect(c) { onDispose { c.cancel() } }; LaunchedEffect(c.paused) { if (c.paused) cuts += progress() }
+    fun flip() { if (c.dual) c.flip() else scope.launch { spin.animateTo(90f, tween(140)); c.flip(); spin.snapTo(-90f); spin.animateTo(0f, tween(260)) } }
+    androidx.compose.ui.window.Popup(Alignment.TopCenter, properties = androidx.compose.ui.window.PopupProperties(clippingEnabled = false)) { BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight(.84f).graphicsLayer { alpha = z.value.coerceIn(0f, 1f) }, Alignment.Center) { val side = minOf(maxWidth - 44.dp, maxHeight - 190.dp, 420.dp)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0xE6000000), Color(0xC4000000), Color.Transparent))).pointerInput(Unit) { detectTapGestures {} })
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(side).graphicsLayer { scaleX = .4f + .6f * z.value; scaleY = scaleX; rotationY = spin.value; cameraDistance = 14f * density }) {
+                RigView(c.rig, Modifier.fillMaxSize().padding(10.dp).clip(CircleShape).background(Color(0xFF111111)))
+                if (c.dual) { val s = c.rig.inset; val w = side - 20.dp; Box(Modifier.offset(10.dp + w * (s[0] - s[2]), 10.dp + w * (s[1] - s[2])).size(w * s[2] * 2).clip(CircleShape).tap(tr("Поменять камеры местами"), depth = .9f) { c.flip() }) }
+                Canvas(Modifier.fillMaxSize()) { val w = 4.5f * density; val a = 360f * progress().coerceIn(0f, 1f); val tl = Offset(w, w); val s = Size(size.width - 2 * w, size.height - 2 * w); drawArc(Color(0x33FFFFFF), 0f, 360f, false, tl, s, style = Stroke(w)); drawArc(hot.copy(alpha = if (c.paused) .55f else 1f), -90f, a, false, tl, s, style = Stroke(w, cap = StrokeCap.Round)); val r = s.width / 2
+                    fun on(t: Float) = Math.toRadians((t - 90).toDouble()).let { Offset(center.x + r * cos(it).toFloat(), center.y + r * sin(it).toFloat()) }
+        cuts.forEach { drawCircle(Color.White, 2.6f * density, on(360f * it)) }
+        val p = on(a); drawCircle(Brush.radialGradient(listOf(hot.copy(alpha = .8f), Color.Transparent), p, 18 * density), 18 * density, p) }
+                androidx.compose.animation.AnimatedVisibility(c.paused, Modifier.align(Alignment.Center), enter = scaleIn(bouncy(), .5f) + fadeIn(), exit = scaleOut() + fadeOut()) { Box(Modifier.size(78.dp).background(Color(0x99000000), CircleShape), Alignment.Center) { I(Ic.Pause, 34.dp, Color.White) } } }
+            Spacer(Modifier.height(22.dp)); CompositionLocalProvider(LocalGlass provides null) { Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                NoteKey(Ic.Flip, if (c.dual) tr("Поменять местами") else tr("Другая камера"), false, 58.dp, l) { flip() }; NoteKey(if (c.paused) Ic.Play else Ic.Pause, if (c.paused) tr("Продолжить") else tr("Пауза"), c.paused, 70.dp, l) { c.pause() }; NoteKey(Ic.Duo, tr("Две камеры"), c.dual, 58.dp, l) { c.both() } } } }
     } }
 }
+@Composable private fun NoteKey(i: ImageVectorAlias, t: String, on: Boolean, size: Dp, l: Look, f: () -> Unit) { val c by animateColorAsState(if (on) l.accent else Color(0x33FFFFFF), label = "k"); Column(Modifier.width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) { Box(Modifier.size(size).tap(t, depth = .86f, onClick = f).background(c, CircleShape).border(1.3.dp, Color.White.copy(alpha = .28f), CircleShape), Alignment.Center) { AnimatedContent(i, transitionSpec = { scaleIn(bouncy(), .4f) + fadeIn() togetherWith fadeOut(tween(80)) }, label = "nk") { I(it, size * .42f, if (on) l.onAccent else Color.White) } }; Spacer(Modifier.height(6.dp)); T(t, 11.5f, Color(0xFFD0D0D0), lines = 2, align = androidx.compose.ui.text.style.TextAlign.Center) } }
+private typealias ImageVectorAlias = androidx.compose.ui.graphics.vector.ImageVector

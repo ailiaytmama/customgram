@@ -1,5 +1,6 @@
 package app.customgram.core
 
+import app.customgram.ui.tr
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -29,8 +30,8 @@ sealed interface Up {
 /** Updates from the project's GitHub releases. A file is offered for installation only if it is Customgram signed with the same key. */
 object Updates {
     private const val REPO = "ailiaytmama/customgram"
-    internal var api = "https://api.github.com/repos/$REPO/releases/latest"
-    internal var allowed = "https://github.com/$REPO/releases/download/"
+    internal var api = "https://api.github.com/repos/${REPO}/releases/latest"
+    internal var allowed = "https://github.com/${REPO}/releases/download/"
     internal var trusted: (Context, File) -> Boolean = ::sameSigner
     val state = MutableStateFlow<Up>(Up.Idle)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO); private var job: Job? = null
@@ -42,21 +43,21 @@ object Updates {
     fun checkQuietly(c: Context) { if (!auto(c) || System.currentTimeMillis() - sp(c).getLong("lastCheck", 0) < 12 * 3600_000L) return
         scope.launch { val was = state.value; runCatching { find() }.onSuccess { r -> sp(c).edit().putLong("lastCheck", System.currentTimeMillis()).apply(); if (r != null && state.value == was) state.value = Up.Found(r) } } }
 
-    fun check() { if (job?.isActive == true) return; job = scope.launch { state.value = Up.Checking; state.value = try { find()?.let { Up.Found(it) } ?: Up.Latest } catch (e: CancellationException) { throw e } catch (e: Closed) { Up.Failed("Страница обновлений пока недоступна.") } catch (e: Exception) { Up.Failed("Не удалось связаться с GitHub. Проверь интернет или включи VPN.") } } }
+    fun check() { if (job?.isActive == true) return; job = scope.launch { state.value = Up.Checking; state.value = try { find()?.let { Up.Found(it) } ?: Up.Latest } catch (e: CancellationException) { throw e } catch (e: Closed) { Up.Failed(tr("Страница обновлений пока недоступна.")) } catch (e: Exception) { Up.Failed(tr("Не удалось связаться с GitHub. Проверь интернет или включи VPN.")) } } }
 
     fun download(c: Context, r: Release) { if (job?.isActive == true) return; val app = c.applicationContext
         job = scope.launch { state.value = Up.Loading(r, 0f); val dir = File(app.cacheDir, "update").apply { mkdirs() }; val f = File(dir, "Customgram-${r.version}.apk"); dir.listFiles()?.filter { it != f }?.forEach { it.delete() }
             state.value = try { fetch(r, f)
-                if (r.sha256 != null && hash(f) != r.sha256 || !trusted(app, f)) { f.delete(); Up.Failed("Файл повреждён или подписан чужим ключом. Он удалён, установка отменена.", r) } else Up.Ready(r, f)
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { Up.Failed("Загрузка прервалась. Нажми ещё раз, и она продолжится с того же места.", r) } } }
+                if (r.sha256 != null && hash(f) != r.sha256 || !trusted(app, f)) { f.delete(); Up.Failed(tr("Файл повреждён или подписан чужим ключом. Он удалён, установка отменена."), r) } else Up.Ready(r, f)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { Up.Failed(tr("Загрузка прервалась. Нажми ещё раз, и она продолжится с того же места."), r) } } }
     fun cancel() { job?.cancel(); job = null; state.value = Up.Idle }
 
     /** Hands the file to the system installer, which asks the person to confirm. */
     fun install(c: Context, f: File) { val u = FileProvider.getUriForFile(c, c.packageName + ".files", f)
-        runCatching { c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { Tg.toast.value = "Не удалось открыть установщик" } }
+        runCatching { c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { Tg.toast.value = tr("Не удалось открыть установщик") } }
 
     private class Closed : IOException()
-    private fun open(url: String, from: Long = 0) = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 15000; readTimeout = 30000; setRequestProperty("User-Agent", "Customgram/${BuildConfig.VERSION_NAME}"); setRequestProperty("Accept", if (from >= 0 && url == api) "application/vnd.github+json" else "*/*"); if (from > 0) setRequestProperty("Range", "bytes=$from-") }
+    private fun open(url: String, from: Long = 0) = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 15000; readTimeout = 30000; setRequestProperty("User-Agent", "Customgram/${BuildConfig.VERSION_NAME}"); setRequestProperty("Accept", if (from >= 0 && url == api) "application/vnd.github+json" else "*/*"); if (from > 0) setRequestProperty("Range", "bytes=${from}-") }
 
     /** The newest release if it is newer than this build. */
     internal fun find(current: String = BuildConfig.VERSION_NAME): Release? {
