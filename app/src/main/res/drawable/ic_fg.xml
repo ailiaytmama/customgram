@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/gem_metal" android:width="50dp" android:height="62dp" android:gravity="center" />
+    <item android:drawable="@drawable/gem_red" android:width="50dp" android:height="62dp" android:gravity="center" />
+</layer-list>
