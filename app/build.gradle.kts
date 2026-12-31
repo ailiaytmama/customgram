@@ -27,7 +27,7 @@ android {
     buildTypes { release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); if (ks.isNotEmpty()) signingConfig = signingConfigs.getByName("rel"); ndk { abiFilters += "arm64-v8a" } }
         debug { ndk { abiFilters += "arm64-v8a" } }
         // Same optimised code with invented chats and no account, for checks on an emulator. See src/demo.
-        create("demo") { initWith(getByName("release")); applicationIdSuffix = ".demo"; matchingFallbacks += "release"; buildConfigField("boolean", "DEMO", "true"); buildConfigField("int", "API_ID", "0"); buildConfigField("String", "API_HASH", "\"\""); proguardFiles("src/demo/proguard.pro"); ndk { abiFilters.clear(); abiFilters += "x86_64" } } }
+        create("demo") { initWith(getByName("release")); if (project.hasProperty("quick")) { isMinifyEnabled = false; isShrinkResources = false }; applicationIdSuffix = ".demo"; matchingFallbacks += "release"; buildConfigField("boolean", "DEMO", "true"); buildConfigField("int", "API_ID", "0"); buildConfigField("String", "API_HASH", "\"\""); proguardFiles("src/demo/proguard.pro"); ndk { abiFilters.clear(); abiFilters += "x86_64" } } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }

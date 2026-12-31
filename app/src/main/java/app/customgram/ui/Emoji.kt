@@ -34,7 +34,7 @@ import kotlin.math.*
 
 /** One shared animation clock for all small moving pictures; it runs only while something needs it. */
 object Beat { val t = mutableFloatStateOf(0f); var users by mutableIntStateOf(0) }
-@Composable fun BeatHost() { val on = Beat.users > 0; val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current; if (on) LaunchedEffect(owner) { owner.lifecycle.let { lc -> var last = 0L; while (true) { if (!lc.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) { delay(300); last = 0L; continue }; withFrameNanos { n -> if (last != 0L) Beat.t.floatValue += ((n - last) / 1e9f).coerceAtMost(.1f); last = n } } } } }
+@Composable fun BeatHost() { val on = Beat.users > 0; val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current; if (on) LaunchedEffect(owner) { owner.lifecycle.let { lc -> var last = 0L; while (true) { if (!lc.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) { delay(300); last = 0L; continue }; withFrameNanos { n -> if (last == 0L) last = n else if (n - last > 38_000_000) { Beat.t.floatValue += ((n - last) / 1e9f).coerceAtMost(.1f); last = n } } } } } }
 @Composable private fun useBeat(on: Boolean) = DisposableEffect(on) { if (on) Beat.users++; onDispose { if (on) Beat.users-- } }
 
 /** Animation unrolled into ready bitmaps: drawing a frame costs no more than drawing a picture. */

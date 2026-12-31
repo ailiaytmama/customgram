@@ -26,7 +26,7 @@ import kotlin.math.*
 
 /** Mixes one or two cameras into one picture, shows it and records it with sound. Cameras can be switched, swapped and paused while it records. */
 class Rig(private val w: Int, private val h: Int, private val hevc: Boolean, private val bitrate: Int) {
-    private class Eye { var tex = 0; var st: SurfaceTexture? = null; val m = FloatArray(16); var aspect = 1f; var fresh = false; var live = false }
+    private class Eye { var tex = 0; var st: SurfaceTexture? = null; val m = FloatArray(16); var aspect = 1f; var fresh = false; var live = false; var next: SurfaceTexture? = null; var old: (() -> Unit)? = null }
     private val thread = HandlerThread("rig").apply { start() }; private val gl = Handler(thread.looper); private val eyes = arrayOf(Eye(), Eye())
     private var dpy = EGL14.EGL_NO_DISPLAY; private var egl = EGL14.EGL_NO_CONTEXT; private var conf: EGLConfig? = null; private var none = EGL14.EGL_NO_SURFACE; private var screen = EGL14.EGL_NO_SURFACE; private var sw = 0; private var sh = 0; private var target = EGL14.EGL_NO_SURFACE; private var prog = 0
     @Volatile var dual = false; @Volatile var swap = false
@@ -36,6 +36,9 @@ class Rig(private val w: Int, private val h: Int, private val hevc: Boolean, pri
     @Volatile var turn = 0
     @Volatile private var tape: Tape? = null
     val level get() = tape?.level ?: 0f; val seconds get() = tape?.seconds() ?: 0f
+    /** Frames drawn and frames given to the encoder, for the log. */
+    var drawn = 0; private set
+    var coded = 0; private set
     var onError: (String) -> Unit = {}
 
     init { gl.post { runCatching { setup() }.onFailure { Log.e("Rig", "setup", it); onError(tr("Камера сейчас недоступна")) } } }
@@ -61,8 +64,10 @@ class Rig(private val w: Int, private val h: Int, private val hevc: Boolean, pri
         val e = eyes[i]; EGL14.eglMakeCurrent(dpy, none, none, egl); val id = IntArray(1); GLES20.glGenTextures(1, id, 0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, id[0])
         for ((k, v) in listOf(GLES20.GL_TEXTURE_MIN_FILTER to GLES20.GL_LINEAR, GLES20.GL_TEXTURE_MAG_FILTER to GLES20.GL_LINEAR, GLES20.GL_TEXTURE_WRAP_S to GLES20.GL_CLAMP_TO_EDGE, GLES20.GL_TEXTURE_WRAP_T to GLES20.GL_CLAMP_TO_EDGE)) GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, k, v)
         val z = r.resolution; val st = SurfaceTexture(id[0]); st.setDefaultBufferSize(z.width, z.height); val s = Surface(st)
-        st.setOnFrameAvailableListener({ if (e.st === st) { e.fresh = true; if (i == 0 || !eyes[0].live) draw() } }, gl); e.st = st; e.tex = id[0]; e.fresh = false; e.aspect = if (sensor % 180 != 0) z.height.toFloat() / z.width else z.width.toFloat() / z.height
-        r.provideSurface(s, { gl.post(it) }) { s.release(); st.release(); if (e.st === st) { e.st = null; e.live = false }; GLES20.glDeleteTextures(1, id, 0) }
+        val shape = if (sensor % 180 != 0) z.height.toFloat() / z.width else z.width.toFloat() / z.height; e.next = st
+        // The last picture of the previous camera stays until the new one delivers its first, so a change never flashes black.
+        st.setOnFrameAvailableListener({ if (e.next === st) { e.next = null; e.old?.invoke(); e.old = null; e.st = st; e.tex = id[0]; e.aspect = shape }; if (e.st === st) { e.fresh = true; if (i == 0 || !eyes[0].live) draw() } }, gl)
+        r.provideSurface(s, { gl.post(it) }) { s.release(); val drop = { st.release(); GLES20.glDeleteTextures(1, id, 0) }; if (e.st === st) e.old = drop else { if (e.next === st) e.next = null; drop() } }
     } catch (x: Exception) { Log.e("Rig", "input", x); r.willNotProvideSurface() } }; if (!ok) r.willNotProvideSurface() }
 
     fun screen(s: Surface, ww: Int, hh: Int) = gl.post { drop(); runCatching { screen = EGL14.eglCreateWindowSurface(dpy, conf, s, intArrayOf(EGL14.EGL_NONE), 0); sw = ww; sh = hh; draw() } }
@@ -71,9 +76,9 @@ class Rig(private val w: Int, private val h: Int, private val hevc: Boolean, pri
     private fun drop() { if (screen != EGL14.EGL_NO_SURFACE) { EGL14.eglMakeCurrent(dpy, none, none, egl); EGL14.eglDestroySurface(dpy, screen); screen = EGL14.EGL_NO_SURFACE } }
 
     private fun draw() { if (egl == EGL14.EGL_NO_CONTEXT) return; EGL14.eglMakeCurrent(dpy, none, none, egl)
-        for (e in eyes) if (e.fresh) runCatching { GLES20.glActiveTexture(GLES20.GL_TEXTURE0); e.st!!.updateTexImage(); e.st!!.getTransformMatrix(e.m); e.fresh = false; e.live = true }
+        drawn++; for (e in eyes) if (e.fresh) runCatching { GLES20.glActiveTexture(GLES20.GL_TEXTURE0); e.st!!.updateTexImage(); e.st!!.getTransformMatrix(e.m); e.fresh = false; e.live = true }
         if (screen != EGL14.EGL_NO_SURFACE && EGL14.eglMakeCurrent(dpy, screen, screen, egl)) { scene(sw, sh); EGL14.eglSwapBuffers(dpy, screen) }
-        val t = tape; if (t != null && target != EGL14.EGL_NO_SURFACE && t.rolling) { EGL14.eglMakeCurrent(dpy, target, target, egl); scene(w, h); EGLExt.eglPresentationTimeANDROID(dpy, target, t.nanos()); EGL14.eglSwapBuffers(dpy, target) }
+        val t = tape; if (t != null && target != EGL14.EGL_NO_SURFACE && t.rolling) { EGL14.eglMakeCurrent(dpy, target, target, egl); scene(w, h); EGLExt.eglPresentationTimeANDROID(dpy, target, t.nanos()); EGL14.eglSwapBuffers(dpy, target); coded++ }
     }
     private fun scene(vw: Int, vh: Int) { GLES20.glViewport(0, 0, vw, vh); GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT); val both = dual && eyes[0].live && eyes[1].live; val big = if (both && swap) eyes[1] else if (eyes[0].live) eyes[0] else eyes[1]; if (!big.live) return
         GLES20.glDisable(GLES20.GL_BLEND); quad(big, 0f, 0f, 1f, 1f, vw.toFloat() / vh, 0f)
@@ -82,7 +87,8 @@ class Rig(private val w: Int, private val h: Int, private val hevc: Boolean, pri
         fun u(n: String) = GLES20.glGetUniformLocation(prog, n)
         GLES20.glUniform4f(u("box"), x, y, kx, ky)
         GLES20.glUniform4f(u("crop"), sx, sy, 0f, 0f)
-        GLES20.glUniform2f(u("rot"), cos(an), sin(an)); GLES20.glUniformMatrix4fv(u("m"), 1, false, e.m, 0); GLES20.glUniform1f(u("px"), px)
+        GLES20.glUniform2f(u("rot"), cos(an), sin(an))
+        GLES20.glUniformMatrix4fv(u("m"), 1, false, e.m, 0); GLES20.glUniform1f(u("px"), px)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, e.tex); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4) }
 
     /** A still picture of what is on screen now. */
@@ -112,8 +118,8 @@ class Rig(private val w: Int, private val h: Int, private val hevc: Boolean, pri
         private fun drain(c: MediaCodec, k: Int, once: Boolean = false) { val i = MediaCodec.BufferInfo(); while (true) { val n = c.dequeueOutputBuffer(i, if (once) 0L else 10_000L); if (n == MediaCodec.INFO_TRY_AGAIN_LATER) { if (once) return; continue }; if (n == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) track(k, c.outputFormat) else if (n >= 0) { write(k, c.getOutputBuffer(n)!!, i); c.releaseOutputBuffer(n, false); if (i.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return } } }
         @SuppressLint("MissingPermission") private fun listen() { val rate = 48000; var rec: AudioRecord? = null; val aac = MediaCodec.createEncoderByType("audio/mp4a-latm"); var n = 0L
             try { aac.configure(MediaFormat.createAudioFormat("audio/mp4a-latm", rate, 1).apply { setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC); setInteger(MediaFormat.KEY_BIT_RATE, 96000); setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384) }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); aac.start()
-                val size = max(8192, AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2); rec = AudioRecord(MediaRecorder.AudioSource.CAMCORDER, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size); val buf = ShortArray(1920); if (rec.state == AudioRecord.STATE_INITIALIZED) rec.startRecording(); var first = true
-                while (alive) { val got = if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) rec.read(buf, 0, buf.size) else { Thread.sleep(40); buf.fill(0); buf.size }; if (got <= 0 || paused) { if (got < 0) Thread.sleep(20); continue }; if (first) { first = false; n = (seconds() * rate).toLong().minus(got).coerceAtLeast(0) }; var top = 0; for (j in 0 until got) top = max(top, abs(buf[j].toInt())); level = level * .6f + .4f * (top / 9000f).coerceIn(0f, 1f)
+                val size = max(8192, AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2); rec = AudioRecord(MediaRecorder.AudioSource.CAMCORDER, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size); val buf = ShortArray(1920); if (rec.state == AudioRecord.STATE_INITIALIZED) rec.startRecording(); var first = true; var deaf = false
+                while (alive) { var got = if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) rec.read(buf, 0, buf.size) else -1; if (got <= 0) { if (!deaf) { deaf = true; Log.w("Rig", "microphone gives nothing: ${got}") }; Thread.sleep(40); buf.fill(0); got = buf.size }; if (paused) continue; if (first) { first = false; n = (seconds() * rate).toLong().minus(got).coerceAtLeast(0) }; var top = 0; for (j in 0 until got) top = max(top, abs(buf[j].toInt())); level = level * .6f + .4f * (top / 9000f).coerceIn(0f, 1f)
                     val i = aac.dequeueInputBuffer(10_000); if (i >= 0) { aac.getInputBuffer(i)!!.apply { clear(); order(ByteOrder.nativeOrder()).asShortBuffer().put(buf, 0, got) }; aac.queueInputBuffer(i, 0, got * 2, n * 1_000_000 / rate, 0); n += got }; drain(aac, 1, true) }
                 var i = -1; repeat(50) { if (i < 0) i = aac.dequeueInputBuffer(10_000) }; if (i >= 0) { aac.queueInputBuffer(i, 0, 0, n * 1_000_000 / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM); drain(aac, 1) }
             } catch (e: Exception) { Log.e("Rig", "sound", e) } finally { runCatching { rec?.stop() }; rec?.release(); runCatching { aac.stop() }; aac.release() } }

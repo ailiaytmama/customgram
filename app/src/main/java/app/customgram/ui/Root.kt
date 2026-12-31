@@ -65,11 +65,15 @@ object Nav {
     fun home() { stack.toList().forEach { close(it) } }
 }
 
+private var held: List<android.graphics.drawable.Drawable> = emptyList()
 @Composable fun Root() {
     val cfg by Style.cfg.collectAsState(); val look = remember(cfg) { lookOf(cfg) }; val auth by Tg.auth.collectAsState(); val ctx = LocalContext.current; val toast by Tg.toast.collectAsState()
     Nav.scope = rememberCoroutineScope()
     LaunchedEffect(toast) { toast?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show(); Tg.toast.value = null } }
     LaunchedEffect(Unit) { if (Build.FINGERPRINT != "robolectric") { delay(4000); Updates.checkQuietly(ctx) } }
+    // Pictures of the theme are decoded in advance and held, so rows never wait for them while scrolling.
+    LaunchedEffect(cfg.theme, cfg.stone) { val ids = when (cfg.theme) { Theme.Pendant -> listOf(app.customgram.R.drawable.ring, app.customgram.R.drawable.gem_metal, cfg.stone.gem(), cfg.stone.pend(), app.customgram.R.drawable.chain, app.customgram.R.drawable.neck_chain, app.customgram.R.drawable.pend_metal, app.customgram.R.drawable.play_disc_s); Theme.Ash -> listOf(app.customgram.R.drawable.street, app.customgram.R.drawable.street_blur, app.customgram.R.drawable.cig_filter, app.customgram.R.drawable.cig_paper, app.customgram.R.drawable.ash_tip, app.customgram.R.drawable.play_vinyl_s, app.customgram.R.drawable.play_label_s); else -> emptyList() }
+        held = withContext(Dispatchers.IO) { ids.mapNotNull { runCatching { ctx.resources.getDrawable(it, null) }.getOrNull() } } }
     LaunchedEffect(look.bg) { (ctx as? android.app.Activity)?.window?.let { w -> androidx.core.view.WindowCompat.getInsetsController(w, w.decorView).run { isAppearanceLightStatusBars = look.light; isAppearanceLightNavigationBars = look.light } } }
     LaunchedEffect(cfg.theme, look.bar) { if (look.bar == Bar.Cigarette || cfg.theme == Theme.Ash) withContext(Dispatchers.Default) { loadArt(ctx) } }
     CompositionLocalProvider(LocalLook provides look, LocalContentColor provides look.text) { MaterialTheme(darkColorScheme(primary = look.accent, surface = look.panel, background = look.bg)) {

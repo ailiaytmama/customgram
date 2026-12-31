@@ -67,7 +67,7 @@ val Steel = Brush.linearGradient(listOf(Color(0xFFB5BFCF), Color(0xFF3E485C), Co
 fun Metal.filter(): ColorFilter? = when (this) { Metal.Silver -> null; Metal.Black -> scale(.42f, .42f, .46f); Metal.Gold -> scale(1.28f, .98f, .46f) }
 private fun scale(r: Float, g: Float, b: Float) = ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(r, g, b, 1f) })
 fun Stone.gem() = when (this) { Stone.Red -> R.drawable.gem_red; Stone.Blue -> R.drawable.gem_blue; Stone.Violet -> R.drawable.gem_violet; Stone.Green -> R.drawable.gem_green; Stone.Clear -> R.drawable.gem_clear }
-private fun Stone.pend() = when (this) { Stone.Red -> R.drawable.pend_red; Stone.Blue -> R.drawable.pend_blue; Stone.Violet -> R.drawable.pend_violet; Stone.Green -> R.drawable.pend_green; Stone.Clear -> R.drawable.pend_clear }
+fun Stone.pend() = when (this) { Stone.Red -> R.drawable.pend_red; Stone.Blue -> R.drawable.pend_blue; Stone.Violet -> R.drawable.pend_violet; Stone.Green -> R.drawable.pend_green; Stone.Clear -> R.drawable.pend_clear }
 
 // ---------------------------------------------------------------- motion
 

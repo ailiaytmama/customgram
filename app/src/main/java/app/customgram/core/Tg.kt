@@ -172,7 +172,7 @@ object Tg {
     }
 
     private fun onReady() {
-        fire(TdApi.GetMe()) { u -> synchronized(lock) { myId = u.id; users[u.id] = u }; me.value = name(u); premium.value = u.isPremium; touch(); fire(TdApi.LoadActiveStories(TdApi.StoryListMain())); fire(TdApi.GetChatActiveStories(u.id)) { s -> synchronized(lock) { if (s.stories.isNotEmpty()) active[u.id] = s }; touch() } }
+        fire(TdApi.GetMe()) { u -> synchronized(lock) { myId = u.id; users[u.id] = u }; me.value = name(u); premium.value = u.isPremium; touch(); scope.launch { repeat(4) { if (runCatching { ask(TdApi.LoadActiveStories(TdApi.StoryListMain())) }.isFailure) return@launch } }; fire(TdApi.GetChatActiveStories(u.id)) { s -> synchronized(lock) { if (s.stories.isNotEmpty()) active[u.id] = s }; touch() } }
         fire(TdApi.SetOption("online", TdApi.OptionValueBoolean(foreground)))
         loadMore(0); loadMore(-1); loadProxies(); auth.value = Auth.Ready
         App.syncService(ctx)

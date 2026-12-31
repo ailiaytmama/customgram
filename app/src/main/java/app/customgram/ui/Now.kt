@@ -19,7 +19,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
@@ -31,6 +30,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.*
 
 val PlayerOpen = MutableStateFlow(false)
+private val pics = HashMap<Int, ImageBitmap>()
+/** Large picture decoded away from the main thread and kept afterwards. */
+@Composable fun rememberPic(id: Int): ImageBitmap? { val ctx = LocalContext.current; return produceState(pics[id], id) { if (value == null) value = withContext(Dispatchers.IO) { BitmapFactory.decodeResource(ctx.resources, id, BitmapFactory.Options().apply { inScaled = false }).asImageBitmap() }.also { pics[id] = it } }.value }
 
 /** Small panel on top while something plays: pause, speed, close. Shown on every screen. */
 @Composable fun NowBar(modifier: Modifier = Modifier) { val n by Play.now.collectAsState(); val l = LocalLook.current; var kept by remember { mutableStateOf(n) }; if (n != null) kept = n
@@ -49,13 +51,13 @@ val PlayerOpen = MutableStateFlow(false)
     Row(modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(50.dp).tap(if (mine?.on == true) tr("Пауза") else tr("Слушать"), depth = .88f) { Play.toggle(s, queue()) }, Alignment.Center) {
             val spin = rememberClock(mine?.on == true && l.cfg.motion)
-            if (l.ash || l.pendant) { if (l.ash) Image(painterResource(R.drawable.play_vinyl), null, Modifier.fillMaxSize()) else Disc(Modifier.fillMaxSize(), mine?.on == true, l); Box(Modifier.size(if (l.ash) 25.dp else 17.dp).then(if (mine?.on == true) Modifier.graphicsLayer { rotationZ = spin.value * 100f % 360 } else Modifier).clip(CircleShape)) { if (s.cover != null) Remote(s.cover, Modifier.fillMaxSize()) else if (l.ash) Image(painterResource(R.drawable.play_label), null, Modifier.fillMaxSize()) } }
+            if (l.ash || l.pendant) { Image(painterResource(if (l.ash) R.drawable.play_vinyl_s else R.drawable.play_disc_s), null, if (l.pendant && mine?.on == true) Modifier.fillMaxSize().graphicsLayer { rotationZ = spin.value * 100f % 360 } else Modifier.fillMaxSize(), colorFilter = if (l.pendant) l.cfg.metal.filter() else null); Box(Modifier.size(if (l.ash) 25.dp else 17.dp).then(if (mine?.on == true) Modifier.graphicsLayer { rotationZ = spin.value * 100f % 360 } else Modifier).clip(CircleShape)) { if (s.cover != null) Remote(s.cover, Modifier.fillMaxSize()) else if (l.ash) Image(painterResource(R.drawable.play_label_s), null, Modifier.fillMaxSize()) } }
             else Box(Modifier.fillMaxSize().clip(RoundedCornerShape(13.dp)).background(ink.copy(alpha = .15f))) { s.cover?.let { Remote(it, Modifier.fillMaxSize()) } }
             Box(Modifier.size(24.dp).background(Color(0xA6000000), CircleShape), Alignment.Center) { if (mine?.waiting == true) Spin(17.dp, Color.White) else PlayIcon(mine?.on == true, 13.dp, Color.White) } }
         Spacer(Modifier.width(11.dp)); Column(Modifier.weight(1f, false).tap(tr("Открыть плеер"), depth = .98f) { if (mine == null) Play.toggle(s, queue()); PlayerOpen.value = true }) { T(s.title, 15.5f, ink, weight = 500, lines = 1); T(s.artist.ifBlank { TextOf.size(s.size) } + ", " + TextOf.duration(s.seconds), 13f, dim, lines = 1) }; side() } }
 
 /** Silver disc. Ten baked frames cover one step of its 24-fold pattern, so the light stays still while the metal turns. */
-@Composable private fun Disc(modifier: Modifier, spin: Boolean, l: Look) { val img = ImageBitmap.imageResource(R.drawable.play_disc); val clock = rememberClock(spin && l.cfg.motion); val f = l.cfg.metal.filter()
+@Composable private fun Disc(modifier: Modifier, spin: Boolean, l: Look) { val img = rememberPic(R.drawable.play_disc) ?: return; val clock = rememberClock(spin && l.cfg.motion); val f = l.cfg.metal.filter()
     Canvas(modifier) { val p = clock.value * 16f; val i = p.toInt(); val x = p - i; val z = IntSize(size.width.toInt(), size.height.toInt()); fun one(n: Int, a: Float) = drawImage(img, IntOffset((n % 5) * 480, (n % 10 / 5) * 480), IntSize(480, 480), IntOffset.Zero, z, a, colorFilter = f, filterQuality = FilterQuality.Medium)
         one(i, 1f)
         if (x > .02f) one(i + 1, x) } }
@@ -84,7 +86,7 @@ val PlayerOpen = MutableStateFlow(false)
     if (list) Sheet({ list = false }) { Title(tr("Очередь"), 25f, Modifier.padding(12.dp)); n.queue.forEachIndexed { i, x -> Row(Modifier.fillMaxWidth().tap(x.title, depth = .98f) { Play.jump(i) }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.width(30.dp)) { if (x.key == s.key) I(Ic.Note, 19.dp, l.text) else T("${i + 1}", 14f, l.sub) }; Column(Modifier.weight(1f)) { T(x.title, 15.5f, weight = if (x.key == s.key) 600 else 400, lines = 1); T(x.artist, 13f, l.sub, lines = 1) }; T(TextOf.duration(x.seconds), 13f, l.sub) } } } }
 
 /** Record player: the arm follows the track towards the centre and lifts off on pause; its cigarette smokes. */
-@Composable private fun Turntable(n: Now, modifier: Modifier, live: Boolean) { val clock = rememberClock(n.on && live); val vinyl = ImageBitmap.imageResource(R.drawable.play_vinyl); val label = ImageBitmap.imageResource(R.drawable.play_label); val arm = ImageBitmap.imageResource(R.drawable.play_arm); val dust = ImageBitmap.imageResource(R.drawable.wear_scratch); val rest by animateFloatAsState(if (n.on) 1f else 0f, spring(.75f, 60f), label = "arm")
+@Composable private fun Turntable(n: Now, modifier: Modifier, live: Boolean) { val clock = rememberClock(n.on && live); val vinyl = rememberPic(R.drawable.play_vinyl) ?: return; val label = rememberPic(R.drawable.play_label) ?: return; val arm = rememberPic(R.drawable.play_arm) ?: return; val dust = rememberPic(R.drawable.wear_scratch) ?: return; val rest by animateFloatAsState(if (n.on) 1f else 0f, spring(.75f, 60f), label = "arm")
     BoxWithConstraints(modifier) { val w = constraints.maxWidth.toFloat(); val r = w * .455f; val c = Offset(w * .47f, w * .5f); val k = w * 1.02f / 770f; val hub = Offset(w * .955f, w * .09f)
         val angle = { -8f + rest * (13.9f + 22.4f * Play.at.floatValue) }; fun tip(): Offset { val a = angle() * PI.toFloat() / 180; val x = -109f * k; val y = 581f * k; return Offset(hub.x + x * cos(a) - y * sin(a), hub.y + x * sin(a) + y * cos(a)) }
         Canvas(Modifier.fillMaxSize()) { drawCircle(Brush.radialGradient(listOf(Color(0x99000000), Color.Transparent), c + Offset(0f, r * .1f), r * 1.2f), r * 1.2f, c + Offset(0f, r * .1f)); val z = IntSize((r * 2).toInt(), (r * 2).toInt()); val o = IntOffset((c.x - r).toInt(), (c.y - r).toInt()); drawImage(vinyl, dstOffset = o, dstSize = z, filterQuality = FilterQuality.Medium)
