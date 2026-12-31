@@ -15,8 +15,8 @@ android {
         applicationId = "app.customgram"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.3.2"
         // Telegram API keys come from secrets.properties, which is never committed.
         buildConfigField("boolean", "DEMO", "false")
         buildConfigField("int", "API_ID", api.getProperty("api_id", "0")); buildConfigField("String", "API_HASH", "\"${api.getProperty("api_hash", "")}\"")

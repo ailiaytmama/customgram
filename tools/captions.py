@@ -25,6 +25,14 @@ def walk(s,on=True):
     o='';i=0
     while i<len(s):
         c=s[i]
+        # The camera report is for support and stays as it is.
+        m=re.match(r'CamLog\.\w+\(',s[i:i+16])
+        if m and on:
+            j=i+m.end();d=1
+            while d:
+                if s[j]=='"':j=lit(s,j)[0];continue
+                d+=(s[j]=='(')-(s[j]==')');j+=1
+            o+=walk(s[i:j],False);i=j;continue
         if s.startswith('//',i) and not s[i-1:i]==':':
             j=s.find('\n',i);j=len(s) if j<0 else j;o+=s[i:j];i=j;continue
         if s.startswith('/*',i):j=s.index('*/',i)+2;o+=s[i:j];i=j;continue
@@ -35,6 +43,7 @@ def walk(s,on=True):
         j,p=lit(s,i)
         if p is None:o+=s[i:j];i=j;continue
         text=''.join(x for x in p if isinstance(x,str))
+        if not on and CY.search(text) and re.search(r'\btr\($',o[-4:]):note(text)
         if not CY.search(text) or not on:
             o+='"'+''.join(x if isinstance(x,str) else '${'+walk(x[1],on)+'}' for x in p)+'"' if any(not isinstance(x,str) for x in p) else s[i:j];i=j
             if on is False and CY.search(text):pass
@@ -49,6 +58,7 @@ RAW=re.compile(r'^\s*(private )?enum class \w+\(val raw')
 for f in sorted(glob.glob(B+'**/*.kt',recursive=True)):
     n=os.path.basename(f);s=open(f).read()
     if n in('Words.kt',):continue
+    if n=='Eyes.kt':walk(s,False);continue
     out=[]
     # enum entries keep the original text and translate it on reading
     lines=s.split('\n');buf='';res=[]
