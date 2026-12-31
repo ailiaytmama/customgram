@@ -184,15 +184,19 @@ object Tg {
         if (on) markVisible()
     }
 
+    @Volatile private var net: TdApi.NetworkType? = null
+    /** Reopens connections that died while the system kept the app asleep. */
+    fun wake() { net?.let { fire(TdApi.SetNetworkType(it)) } }
+
     private fun watchNetwork() {
         val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) {
                 val t: TdApi.NetworkType = if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) TdApi.NetworkTypeWiFi() else if (c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) TdApi.NetworkTypeMobile() else TdApi.NetworkTypeOther()
                 val k = n.toString() + t.javaClass.simpleName
-                if (k != last) { last = k; fire(TdApi.SetNetworkType(t)) }
+                net = t; if (k != last) { last = k; fire(TdApi.SetNetworkType(t)) }
             }
-            override fun onLost(n: Network) { last = ""; fire(TdApi.SetNetworkType(TdApi.NetworkTypeNone())) }
+            override fun onLost(n: Network) { last = ""; net = null; fire(TdApi.SetNetworkType(TdApi.NetworkTypeNone())) }
             var last = ""
         }) }
     }
@@ -620,7 +624,7 @@ object Tg {
 
     private fun notifyFor(m: TdApi.Message) {
         if (auth.value != Auth.Ready || foreground) return
-        if (m.date < System.currentTimeMillis() / 1000 - 600) return
+        if (m.date < System.currentTimeMillis() / 1000 - 12 * 3600) return
         val (t, text, from) = synchronized(lock) {
             val c = chatMap[m.chatId] ?: return
             if (muted(c) || m.id <= c.lastReadInboxMessageId || c.positions.none { it.order != 0L && it.list !is TdApi.ChatListArchive }) return

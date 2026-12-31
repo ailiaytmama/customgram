@@ -43,7 +43,7 @@ fun cells(m: List<MsgUi>): List<Cell> { val out = ArrayList<Cell>(m.size); var i
     val any by Tg.open.collectAsState(); var kept by remember { mutableStateOf<OpenUi?>(null) }; if (any?.id == id) kept = any; val r = kept
     val l = LocalLook.current; val glass = rememberGlass(); val scope = rememberCoroutineScope(); val d = LocalDensity.current; val cig = remember { CigState() }; val focus by Tg.focus.collectAsState()
     var menu by remember { mutableStateOf<Pair<MsgUi, Rect>?>(null) }; var reply by remember { mutableStateOf<MsgUi?>(null) }; var edit by remember { mutableStateOf<MsgUi?>(null) }; val sel = remember { mutableStateListOf<Long>() }; var forward by remember { mutableStateOf<List<Long>?>(null) }; var drop by remember { mutableStateOf<List<Long>?>(null) }; var search by remember { mutableStateOf(false) }; var mark by remember { mutableLongStateOf(0L) }
-    var topH by remember { mutableIntStateOf(0) }; var barH by remember { mutableIntStateOf(0) }; val state = rememberLazyListState(); val list = remember(r?.msgs) { cells(r?.msgs.orEmpty()) }; val ready = r?.ready == true && list.isNotEmpty()
+    val shot = remember { mutableStateOf<NoteCam?>(null) }; var topH by remember { mutableIntStateOf(0) }; var barH by remember { mutableIntStateOf(0) }; val state = rememberLazyListState(); val list = remember(r?.msgs) { cells(r?.msgs.orEmpty()) }; val ready = r?.ready == true && list.isNotEmpty()
     BackHandler(sel.isNotEmpty()) { sel.clear() }; BackHandler(menu != null) { menu = null }; BackHandler(search) { search = false }
 
     val shown by rememberUpdatedState(list)
@@ -85,11 +85,12 @@ fun cells(m: List<MsgUi>): List<Cell> { val out = ArrayList<Cell>(m.size); var i
                     else -> ChatHead(r, id, back) { search = true } } }
                 NowBar(); r?.pinned?.let { p -> if (sel.isEmpty() && !search) PinnedBar(p) }
             }
+            shot.value?.let { c -> NoteOverlay(c, l, with(d) { barH.toDp() }) { shot.value = null } }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding()) {
                 val far by remember { derivedStateOf { state.firstVisibleItemIndex > 3 } }
-                AnimatedVisibility(far || r?.hasNewer == true, Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 8.dp), enter = scaleIn(bouncy()) + fadeIn(), exit = scaleOut(tween(130)) + fadeOut()) { RoundBtn(Ic.Down, tr("К последним сообщениям")) { if (r?.hasNewer == true) Tg.toLatest() else scope.launch { if (state.firstVisibleItemIndex > 25) state.scrollToItem(12); state.animateScrollToItem(0) } } }
+                AnimatedVisibility((far || r?.hasNewer == true) && shot.value == null, Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 8.dp), enter = scaleIn(bouncy()) + fadeIn(), exit = scaleOut(tween(130)) + fadeOut()) { RoundBtn(Ic.Down, tr("К последним сообщениям")) { if (r?.hasNewer == true) Tg.toLatest() else scope.launch { if (state.firstVisibleItemIndex > 25) state.scrollToItem(12); state.animateScrollToItem(0) } } }
                 Box(Modifier.onSizeChanged { barH = it.height }) {
-                    if (r == null || r.canWrite) InputBar(id, reply, edit, cig) { reply = null; edit = null }
+                    if (r == null || r.canWrite) InputBar(id, reply, edit, cig, shot) { reply = null; edit = null }
                     else Row(Modifier.navigationBarsPadding().padding(12.dp).fillMaxWidth().tap(depth = .97f) { Tg.setMuted(r.id, !r.muted) }.glass(cardShape(), 22.dp, l.smoky).padding(17.dp), Arrangement.Center, Alignment.CenterVertically) { I(if (r.muted) Ic.Bell else Ic.Mute, 21.dp); Spacer(Modifier.width(10.dp)); T(if (r.muted) tr("Включить звук") else tr("Выключить звук"), 16f, weight = 500) } }
             }
             MessageMenu(menu, r, { menu = null }, { reply = it; edit = null }, { edit = it; reply = null }, { forward = listOf(it.id) }, { sel += it.id }, { drop = listOf(it.id) })

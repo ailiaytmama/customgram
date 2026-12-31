@@ -26,7 +26,7 @@ import kotlin.math.*
 
 /** Mixes one or two cameras into one picture, shows it and records it with sound. Cameras can be switched, swapped and paused while it records. */
 class Rig(private val w: Int, private val h: Int, private val hevc: Boolean, private val bitrate: Int) {
-    private class Eye { var tex = 0; var st: SurfaceTexture? = null; val m = FloatArray(16); var aspect = 1f; var fresh = false; var live = false; var next: SurfaceTexture? = null; var old: (() -> Unit)? = null }
+    private class Eye { var tex = 0; var st: SurfaceTexture? = null; val m = FloatArray(16); var aspect = 1f; var fresh = false; var live = false; @Volatile var got = false; var next: SurfaceTexture? = null; var old: (() -> Unit)? = null }
     private val thread = HandlerThread("rig").apply { start() }; private val gl = Handler(thread.looper); private val eyes = arrayOf(Eye(), Eye())
     private var dpy = EGL14.EGL_NO_DISPLAY; private var egl = EGL14.EGL_NO_CONTEXT; private var conf: EGLConfig? = null; private var none = EGL14.EGL_NO_SURFACE; private var screen = EGL14.EGL_NO_SURFACE; private var sw = 0; private var sh = 0; private var target = EGL14.EGL_NO_SURFACE; private var prog = 0
     @Volatile var dual = false; @Volatile var swap = false
@@ -36,6 +36,10 @@ class Rig(private val w: Int, private val h: Int, private val hevc: Boolean, pri
     @Volatile var turn = 0
     @Volatile private var tape: Tape? = null
     val level get() = tape?.level ?: 0f; val seconds get() = tape?.seconds() ?: 0f
+    /** True once every camera asked for has delivered its first picture. */
+    val lit get() = eyes[0].got && (!dual || eyes[1].got)
+    fun blank() = eyes.forEach { it.got = false }
+    suspend fun awaitLit(ms: Long = 10_000) = kotlinx.coroutines.withTimeoutOrNull(ms) { while (!lit) kotlinx.coroutines.delay(30); true } == true
     /** Frames drawn and frames given to the encoder, for the log. */
     var drawn = 0; private set
     var coded = 0; private set
@@ -66,7 +70,7 @@ class Rig(private val w: Int, private val h: Int, private val hevc: Boolean, pri
         val z = r.resolution; val st = SurfaceTexture(id[0]); st.setDefaultBufferSize(z.width, z.height); val s = Surface(st)
         val shape = if (sensor % 180 != 0) z.height.toFloat() / z.width else z.width.toFloat() / z.height; e.next = st
         // The last picture of the previous camera stays until the new one delivers its first, so a change never flashes black.
-        st.setOnFrameAvailableListener({ if (e.next === st) { e.next = null; e.old?.invoke(); e.old = null; e.st = st; e.tex = id[0]; e.aspect = shape }; if (e.st === st) { e.fresh = true; if (i == 0 || !eyes[0].live) draw() } }, gl)
+        st.setOnFrameAvailableListener({ if (e.next === st) { e.got = true; e.next = null; e.old?.invoke(); e.old = null; e.st = st; e.tex = id[0]; e.aspect = shape }; if (e.st === st) { e.fresh = true; if (i == 0 || !eyes[0].live) draw() } }, gl)
         r.provideSurface(s, { gl.post(it) }) { s.release(); val drop = { st.release(); GLES20.glDeleteTextures(1, id, 0) }; if (e.st === st) e.old = drop else { if (e.next === st) e.next = null; drop() } }
     } catch (x: Exception) { Log.e("Rig", "input", x); r.willNotProvideSurface() } }; if (!ok) r.willNotProvideSurface() }
 
@@ -135,7 +139,7 @@ class Eyes(private val rig: Rig, private val wide: Boolean) {
     suspend fun bind(ctx: Context, owner: LifecycleOwner, front: Boolean, dual: Boolean): Boolean { val p = provider ?: ProcessCameraProvider.awaitInstance(ctx).also { provider = it }
         val both = p.availableConcurrentCameraInfos.firstOrNull { l -> l.any { it.lensFacing == CameraSelector.LENS_FACING_BACK } && l.any { it.lensFacing == CameraSelector.LENS_FACING_FRONT } }; pair = both != null
         fun view(i: Int, info: CameraInfo) = Preview.Builder().setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(if (wide) AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(ResolutionStrategy(if (wide && !dual) Size(1920, 1080) else if (wide) Size(1280, 720) else Size(960, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()).build().apply { setSurfaceProvider({ it.run() }) { r -> rig.input(i, r, info.getSensorRotationDegrees(Surface.ROTATION_0)) } }
-        p.unbindAll()
+        p.unbindAll(); rig.blank()
         rig.dual = dual && both != null
         if (dual) { if (both == null) return false; val back = both.first { it.lensFacing == CameraSelector.LENS_FACING_BACK }; val face = both.first { it.lensFacing == CameraSelector.LENS_FACING_FRONT }; rig.swap = front
             p.bindToLifecycle(listOf(back to 0, face to 1).map { (c, i) -> ConcurrentCamera.SingleCameraConfig(c.cameraSelector, UseCaseGroup.Builder().addUseCase(view(i, c)).build(), owner) }); return true }

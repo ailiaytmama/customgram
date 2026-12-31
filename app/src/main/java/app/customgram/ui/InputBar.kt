@@ -38,10 +38,10 @@ fun Context.has(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION
 private enum class Rec { Idle, Held, Locked }
 
 /** Message field. The round button records: a swipe over it (or a tap) switches between voice and round video. Voice: hold, slide left to cancel, up to lock. Round video: press and choose the camera. */
-@Composable fun InputBar(chat: Long, reply: MsgUi?, edit: MsgUi?, cig: CigState, clear: () -> Unit) {
+@Composable fun InputBar(chat: Long, reply: MsgUi?, edit: MsgUi?, cig: CigState, shot: MutableState<NoteCam?>, clear: () -> Unit) {
     val l = LocalLook.current; val ctx = LocalContext.current; val scope = rememberCoroutineScope(); val haptic = LocalHapticFeedback.current; val focus = remember { FocusRequester() }; val fm = LocalFocusManager.current; val kb = LocalSoftwareKeyboardController.current
     var field by remember(chat) { mutableStateOf(TextFieldValue(Tg.draft(chat)).let { it.copy(selection = TextRange(it.text.length)) }) }; var marks by remember(chat) { mutableStateOf(Tg.draftMarks(chat)) }; val text = field.text; var lines by remember { mutableIntStateOf(1) }; var attach by remember { mutableStateOf(false) }; var panel by remember { mutableStateOf(false) }; var url by remember { mutableStateOf(false) }
-    val rec = remember { Recorder(ctx) }; var mode by remember { mutableStateOf(Rec.Idle) }; var sec by remember { mutableFloatStateOf(0f) }; var pull by remember { mutableStateOf(Offset.Zero) }; val video = l.cfg.noteFirst; var cam by remember { mutableStateOf<NoteCam?>(null) }; var choose by remember { mutableStateOf(false) }; var turn by remember { mutableStateOf(Offset(0f, -1f)) }; var hint by remember { mutableStateOf(false) }
+    val rec = remember { Recorder(ctx) }; var mode by remember { mutableStateOf(Rec.Idle) }; var sec by remember { mutableFloatStateOf(0f) }; var pull by remember { mutableStateOf(Offset.Zero) }; val video = l.cfg.noteFirst; var cam by shot; var choose by remember { mutableStateOf(false) }; var turn by remember { mutableStateOf(Offset(0f, -1f)) }; var hint by remember { mutableStateOf(false) }
     val latest by rememberUpdatedState(text); val spans by rememberUpdatedState(marks); val editing by rememberUpdatedState(edit); val live = l.cfg.motion; val on = mode != Rec.Idle; val ash = l.bar == Bar.Cigarette; val steel = l.bar == Bar.Steel
     fun put(v: TextFieldValue) { if (v.text != field.text) marks = shift(marks, field.text, v.text); field = v; if (v.text.isEmpty()) lines = 1 }
     fun insert(s: String, emoji: Long = 0) { val f = field; val a = f.selection.min; put(TextFieldValue(f.text.replaceRange(a, f.selection.max, s), TextRange(a + s.length))); if (emoji != 0L) marks = marks + Span(a, a + s.length, "e", "${emoji}") }
@@ -60,9 +60,9 @@ private enum class Rec { Idle, Held, Locked }
     fun shoot(front: Boolean, dual: Boolean) { choose = false; if (camera.any { !ctx.has(it) }) { after = { shoot(front, dual) }; ask.launch(camera.toTypedArray()); return }; Play.stop(); fm.clearFocus(); kb?.hide(); sec = 0f; cig.flare = 1f; haptic.performHapticFeedback(HapticFeedbackType.LongPress); cam = NoteCam(front, dual); mode = Rec.Locked }
     fun swap(dir: Offset) { turn = dir; choose = false; Style.set { copy(noteFirst = !noteFirst) }; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); val p = ctx.getSharedPreferences("app", Context.MODE_PRIVATE); val n = p.getInt("hint", 0); if (n < 3) { p.edit().putInt("hint", n + 1).apply(); hint = true } }
     LaunchedEffect(on) { if (on) { var last = withFrameNanos { it }; var next = 0f; var act = 0f; val limit = 420f
-        while (true) withFrameNanos { n -> val dt = ((n - last) / 1e9f).coerceAtMost(.1f); last = n; val c = cam; if (c == null) sec += dt else sec = c.seconds
+        while (true) withFrameNanos { n -> val dt = ((n - last) / 1e9f).coerceAtMost(.1f); last = n; val c = cam; if (c == null) sec += dt else { sec = c.seconds; c.at = sec }
             if (sec >= next) { next = sec + .08f; val a = if (c == null) (rec.level() / 9000f).coerceIn(0f, 1f) else c.level; cig.level += (a - cig.level) * .45f }; if (sec >= act) { act = sec + 4.5f; Tg.action(chat, true, c != null) }
-            if (ash && l.cfg.burn && c?.paused != true) cig.step(dt, 12.5f, limit); if (c != null && sec >= 59.6f) scope.launch { finish(true) } } } else cig.level = 0f }
+            if (ash && l.cfg.burn && c?.paused != true) cig.step(dt, 12.5f, limit); if (c != null && sec >= 59.6f && !c.paused) { c.pause(); Tg.toast.value = tr("Минута – максимум для кружка. Отправь его или удали") } } } else cig.level = 0f }
     fun main() { if (text.isNotBlank()) { if (edit != null) Tg.editText(chat, edit.id, text, edit.body !is Body.None, marks) else Tg.sendText(chat, text, reply?.id ?: 0, marks); marks = emptyList(); field = TextFieldValue(""); lines = 1; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); clear() } }
     BackHandler(on) { finish(false) }; BackHandler(panel) { panel = false }; BackHandler(choose) { choose = false }; BackHandler(edit != null) { field = TextFieldValue(""); marks = emptyList(); clear() }
 
@@ -128,7 +128,8 @@ private enum class Rec { Idle, Held, Locked }
         AnimatedVisibility(panel, enter = expandVertically(soft(), Alignment.Top), exit = shrinkVertically(soft(), Alignment.Top)) { StickerPanel({ insert(it) }, { insert(it.emoji.ifBlank { "🙂" }, it.id) }, { Tg.sendSticker(chat, it, reply?.id ?: 0); clear() }) { Tg.sendGif(chat, it, reply?.id ?: 0); clear() } }
         Spacer(Modifier.navigationBarsPadding().height(8.dp))
     }
-    cam?.let { c -> NoteOverlay(c, { sec / 60f }, l) { cam = null; if (mode != Rec.Idle) { mode = Rec.Idle; scope.launch { cig.fresh() } } } }
+    // The camera screen itself lives in the chat, over everything but this bar. When it closes by itself, the bar returns to rest.
+    val filmed = remember { booleanArrayOf(false) }; LaunchedEffect(cam) { if (cam != null) filmed[0] = true else if (filmed[0]) { filmed[0] = false; if (mode != Rec.Idle) { mode = Rec.Idle; cig.fresh() } } }
     if (attach) AttachSheet({ attach = false }) { uris, file, album, cap -> val r = reply?.id ?: 0; attach = false; clear(); Attach.scope.launch { Attach.sendAll(ctx.applicationContext, chat, uris, file, album, cap, r) } }
     if (url) { var u by remember { mutableStateOf("") }; Sheet({ url = false }) { Title(tr("Ссылка на выделенном"), 24f, Modifier.padding(12.dp)); Field(u, { u = it }, "https://", type = KeyboardType.Uri); Spacer(Modifier.height(12.dp)); MainBtn(tr("Поставить"), enabled = u.isNotBlank()) { val a = field.selection.min; val b = field.selection.max; marks = marks.filter { it.kind != "a" || it.end <= a || it.start >= b } + Span(a, b, "a", u.trim().let { if ("://" in it) it else "https://${it}" }); url = false } } }
 }

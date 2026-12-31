@@ -43,7 +43,7 @@ fun Modifier.tap(label: String? = null, long: (() -> Unit)? = null, depth: Float
 fun Modifier.hDrag(dir: Int, key: Any? = Unit, enabled: () -> Boolean = { true }, onStart: () -> Unit = {}, onEnd: (Float) -> Unit, onDrag: (Float) -> Unit) = composed {
     val slop = LocalViewConfiguration.current.touchSlop; val start by rememberUpdatedState(onStart); val end by rememberUpdatedState(onEnd); val move by rememberUpdatedState(onDrag); val can by rememberUpdatedState(enabled)
     pointerInput(key, dir) { awaitEachGesture {
-        val d = awaitFirstDown(requireUnconsumed = false); if (!can()) return@awaitEachGesture
+        val d = awaitFirstDown(requireUnconsumed = false); if (!can() || NoteCam.busy) return@awaitEachGesture
         var x = 0f; var y = 0f; var on = false; val v = VelocityTracker(); v.addPointerInputChange(d)
         while (true) {
             val e = awaitPointerEvent(); val c = e.changes.firstOrNull { it.id == d.id } ?: break
