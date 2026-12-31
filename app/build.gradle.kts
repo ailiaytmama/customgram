@@ -5,6 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("io.github.takahirom.roborazzi")
 }
+val api = Properties().apply { rootProject.file("secrets.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
 val ks = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
 android {
     namespace = "app.customgram"
@@ -13,17 +14,21 @@ android {
         applicationId = "app.customgram"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
         ndk { abiFilters += "arm64-v8a" }
+        // Telegram API keys come from secrets.properties, which is never committed.
+        buildConfigField("int", "API_ID", api.getProperty("api_id", "0")); buildConfigField("String", "API_HASH", "\"${api.getProperty("api_hash", "")}\"")
     }
     signingConfigs { if (ks.isNotEmpty()) create("rel") {
         storeFile = rootProject.file(ks.getProperty("file")); storePassword = ks.getProperty("pass"); keyAlias = "customgram"; keyPassword = ks.getProperty("pass")
     } }
-    buildTypes { release { isMinifyEnabled = false; if (ks.isNotEmpty()) signingConfig = signingConfigs.getByName("rel") } }
+    buildTypes { release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); if (ks.isNotEmpty()) signingConfig = signingConfigs.getByName("rel") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    // Compressed native code makes the download several times smaller.
+    packaging { jniLibs.useLegacyPackaging = true }
     testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxHeapSize = "2g"; it.systemProperty("robolectric.graphicsMode", "NATIVE") } } }
     lint { checkReleaseBuilds = false }
 }
@@ -37,6 +42,13 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.9.4")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.camera:camera-camera2:1.5.1")
+    implementation("androidx.camera:camera-lifecycle:1.5.1")
+    implementation("androidx.camera:camera-video:1.5.1")
+    implementation("androidx.camera:camera-view:1.5.1")
+    implementation("com.airbnb.android:lottie-compose:6.7.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.compose.ui:ui-test-junit4")

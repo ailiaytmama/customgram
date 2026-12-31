@@ -29,7 +29,7 @@ class App : Application() {
         if (Build.FINGERPRINT != "robolectric") Tg.start(this)
     }
     companion object {
-        const val VERSION = "0.1"
+        val VERSION: String = BuildConfig.VERSION_NAME
         fun background(c: Context) = c.getSharedPreferences("app", MODE_PRIVATE).getBoolean("bg", true)
         fun setBackground(c: Context, on: Boolean) { c.getSharedPreferences("app", MODE_PRIVATE).edit().putBoolean("bg", on).apply(); syncService(c) }
         /** Without a push service new messages only arrive while the process lives, so a small foreground service keeps it. */

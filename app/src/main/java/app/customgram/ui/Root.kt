@@ -6,132 +6,126 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.*
 import app.customgram.core.*
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
+sealed interface Page {
+    data class Chat(val id: Long, val topic: Int = 0) : Page
+    data class Topics(val chat: Long, val title: String) : Page
+    data class Profile(val chat: Long) : Page
+    data class Folder(val id: Int, val title: String) : Page
+    data class Prefs(val what: String) : Page
+    data class New(val channel: Boolean) : Page
+}
+
+/** Screens above the tabs. Each entry carries its own slide progress, so a finger can hold it anywhere. */
 object Nav {
+    class Entry(val page: Page) { val p = Animatable(0f); var closing by mutableStateOf(false) }
     val tab = MutableStateFlow(Tab.Chats)
-    val chat = MutableStateFlow(0L)
+    val stack = mutableStateListOf<Entry>()
     val pendingChat = MutableStateFlow(0L)
     val pendingProxy = MutableStateFlow<String?>(null)
-    fun open(id: Long) { Tg.openChat(id); chat.value = id }
-    fun close() { chat.value = 0L; VoicePlayer.stop(); Tg.closeChat() }
+    /** Two columns on an unfolded screen: pages replace each other without sliding over the list. */
+    var wide = false
+    lateinit var scope: CoroutineScope
+    val chatId: Long get() = (stack.lastOrNull { it.page is Page.Chat && !it.closing }?.page as? Page.Chat)?.id ?: 0L
+
+    fun push(p: Page) { stack += Entry(p) }
+    /** The conversation is loaded and laid out first and only then slides in, so the movement itself has nothing heavy to do. */
+    fun open(id: Long, topic: Int = 0) {
+        if (stack.lastOrNull()?.page == Page.Chat(id, topic)) return
+        scope.launch {
+            val old = stack.toList(); Tg.openChat(id, topic)
+            withTimeoutOrNull(160) { Tg.open.first { it != null && it.id == id && it.ready } }
+            val e = Entry(Page.Chat(id, topic)); if (wide) { stack.clear(); e.p.snapTo(1f); stack += e; return@launch }
+            stack += e; snapshotFlowDone(e); stack.removeAll(old.filter { it.page !is Page.Topics }.toSet())
+        }
+    }
+    private suspend fun snapshotFlowDone(e: Entry) { snapshotFlow { e.p.value }.first { it > .995f } }
+    fun openRow(c: ChatUi) { if (c.forum) push(Page.Topics(c.id, c.title)) else open(c.id) }
+    fun close(e: Entry, velocity: Float = 0f) { if (e.closing) return; e.closing = true
+        if (e.page is Page.Chat) VoicePlayer.stop()
+        scope.launch { if (!wide) e.p.animateTo(0f, slide(), -velocity / 1200f); stack.remove(e); if (e.page is Page.Chat && stack.none { it.page is Page.Chat }) Tg.closeChat() } }
+    fun back() { stack.lastOrNull { !it.closing }?.let { close(it) } }
+    /** Runs [f] now and each time the person returns from a page. */
+    suspend fun stackChanges(f: suspend () -> Unit) { snapshotFlow { stack.isEmpty() }.collect { if (it) f() } }
+    fun home() { stack.toList().forEach { close(it) } }
 }
 
 @Composable fun Root() {
-    val cfg by Style.cfg.collectAsState(); val look = remember(cfg) { lookOf(cfg) }; val auth by Tg.auth.collectAsState(); val ctx = LocalContext.current
-    val toast by Tg.toast.collectAsState()
+    val cfg by Style.cfg.collectAsState(); val look = remember(cfg) { lookOf(cfg) }; val auth by Tg.auth.collectAsState(); val ctx = LocalContext.current; val toast by Tg.toast.collectAsState()
+    Nav.scope = rememberCoroutineScope()
     LaunchedEffect(toast) { toast?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show(); Tg.toast.value = null } }
+    LaunchedEffect(Unit) { if (Build.FINGERPRINT != "robolectric") { delay(4000); Updates.checkQuietly(ctx) } }
+    LaunchedEffect(cfg.theme) { if (cfg.theme == Theme.Ash) withContext(Dispatchers.Default) { loadArt(ctx) } }
     CompositionLocalProvider(LocalLook provides look, LocalContentColor provides look.text) { MaterialTheme(darkColorScheme(primary = look.accent, surface = look.panel, background = look.bg)) {
-        Surface(color = look.bg, contentColor = look.text) { if (auth == Auth.Ready) Main() else AuthScreen(auth) }
-        val link by Nav.pendingProxy.collectAsState()
-        link?.let { ProxyConfirm(it) { Nav.pendingProxy.value = null } }
+        Surface(color = look.bg, contentColor = look.text) { AnimatedContent(auth == Auth.Ready, transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(250)) }, label = "auth") { if (it) Main() else AuthScreen(auth) }; ViewerHost() }
+        val link by Nav.pendingProxy.collectAsState(); link?.let { ProxyConfirm(it) { Nav.pendingProxy.value = null } }
     } }
 }
 
 @Composable fun Main() {
-    val chat by Nav.chat.collectAsState(); val pending by Nav.pendingChat.collectAsState(); val tab by Nav.tab.collectAsState()
+    val pending by Nav.pendingChat.collectAsState(); val tab by Nav.tab.collectAsState(); val look = LocalLook.current
     LaunchedEffect(pending) { if (pending != 0L) { Nav.open(pending); Nav.pendingChat.value = 0L } }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) { delay(1200); runCatching { ask.launch(Manifest.permission.POST_NOTIFICATIONS) } } }
-    val look = LocalLook.current
-    BackHandler(chat != 0L) { Nav.close() }
-    BackHandler(chat == 0L && tab != Tab.Chats) { Nav.tab.value = Tab.Chats }
+    LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) { delay(1500); runCatching { ask.launch(Manifest.permission.POST_NOTIFICATIONS) } } }
+    BackHandler(Nav.stack.isEmpty() && tab != Tab.Chats) { Nav.tab.value = Tab.Chats }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth >= 600.dp) Row(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp; Nav.wide = wide
+        if (wide) Row(Modifier.fillMaxSize()) {
             Box(Modifier.weight(.44f).fillMaxHeight()) { Home() }
             Box(Modifier.width(1.dp).fillMaxHeight().background(look.line.copy(alpha = .6f)))
-            Box(Modifier.weight(.56f).fillMaxHeight()) { if (chat != 0L) key(chat) { ChatScreen(false) } else { Backdrop(Place.Chat); Box(Modifier.fillMaxSize().padding(24.dp), Alignment.BottomCenter) { T("Выбери чат слева", 16f, look.sub, Modifier.navigationBarsPadding()) } } }
-        } else { Box(Modifier.fillMaxSize()) { if (chat == 0L) Home() else key(chat) { ChatScreen(true) } } }
+            Box(Modifier.weight(.56f).fillMaxHeight()) {
+                AnimatedContent(Nav.stack.lastOrNull(), transitionSpec = { (fadeIn(tween(220)) + scaleIn(soft(), .97f)) togetherWith fadeOut(tween(120)) }, label = "pane") { e ->
+                    if (e == null) { Backdrop(Place.Chat); Box(Modifier.fillMaxSize().padding(24.dp), Alignment.BottomCenter) { T("Выбери чат слева", 16f, look.sub, Modifier.navigationBarsPadding()) } }
+                    else { BackHandler(!e.closing) { Nav.close(e) }; PageView(e.page, if (e.page is Page.Chat && Nav.stack.size < 2) null else ({ Nav.close(e) })) } } }
+        } else {
+            Box(Modifier.fillMaxSize().under { Nav.stack.firstOrNull()?.p?.value ?: 0f }) { Home() }
+            Nav.stack.forEachIndexed { i, e -> key(e) { val next = Nav.stack.getOrNull(i + 1)
+                Box(Modifier.fillMaxSize().under { next?.p?.value ?: 0f }) { SlidePage(e, next == null || next.closing) { PageView(e.page) { Nav.close(e) } } } } }
+        }
     }
+}
+
+@Composable private fun PageView(p: Page, back: (() -> Unit)?) = when (p) {
+    is Page.Chat -> ChatScreen(p.id, back)
+    is Page.Topics -> TopicsPage(p, back)
+    is Page.Profile -> ProfilePage(p.chat, back)
+    is Page.Folder -> ArchivePage(p, back)
+    is Page.Prefs -> PrefsPage(p.what, back)
+    is Page.New -> NewChatPage(p.channel, back)
 }
 
 @Composable fun Home() {
-    val tab by Nav.tab.collectAsState(); val l = LocalLook.current; val ime = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
+    val tab by Nav.tab.collectAsState(); val l = LocalLook.current; val ime = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp; val glass = rememberGlass(); var compose by remember { mutableStateOf(false) }
+    val pager = androidx.compose.foundation.pager.rememberPagerState { Tg.folders.value.size }
     Box(Modifier.fillMaxSize()) {
-        Backdrop(if (tab == Tab.Chats) Place.List else Place.Plain)
-        Column(Modifier.fillMaxSize()) {
-            Crossfade(tab, Modifier.weight(1f), label = "tab") { t -> when (t) { Tab.Chats -> ChatsTab(); Tab.People -> PeopleTab(); Tab.Search -> SearchTab(); Tab.Style -> StyleTab() } }
-            if (!ime) { if (tab == Tab.Chats && l.ash) FolderBar(Modifier.padding(bottom = 16.dp, end = 104.dp)); Dock(tab, { Nav.tab.value = it }) { Nav.tab.value = Tab.People } }
+        Box(Modifier.fillMaxSize().glassSource(glass, l.cfg.glass)) {
+            val b by animateFloatAsStateSoft(if (tab == Tab.Chats) 1f else 0f); if (b < 1f) Backdrop(Place.Plain); if (b > 0f) Backdrop(Place.List, Modifier.fillMaxSize().graphicsLayer { alpha = b })
+            AnimatedContent(tab, transitionSpec = { val d = if (targetState.ordinal > initialState.ordinal) 1 else -1; (slideInHorizontally(soft()) { it / 5 * d } + fadeIn(tween(180))) togetherWith (slideOutHorizontally(soft()) { -it / 5 * d } + fadeOut(tween(110))) }, label = "tab") { t ->
+                when (t) { Tab.Chats -> ChatsTab(pager); Tab.People -> PeopleTab(); Tab.Search -> SearchTab(); Tab.Prefs -> PrefsTab() } }
+            // Rows fade out under the dock instead of fighting with it.
+            if (!ime) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(dockSpace()).background(Brush.verticalGradient(0f to Color.Transparent, .5f to l.bg.copy(alpha = .8f), 1f to l.bg)))
+        }
+        CompositionLocalProvider(LocalGlass provides glass) {
+            AnimatedVisibility(!ime, Modifier.align(Alignment.BottomCenter), enter = slideInVertically(soft()) { it }, exit = slideOutVertically(tween(140)) { it }) { Column {
+                if (tab == Tab.Chats && l.ash) FolderBar(pager, Modifier.padding(bottom = 10.dp)); Dock(tab, onTab = { Nav.tab.value = it }) { compose = true } } }
         }
     }
+    if (compose) Sheet({ compose = false }) { Title("Новое сообщение", 26f, Modifier.padding(12.dp))
+        GhostBtn("Написать контакту", Ic.People, Modifier.fillMaxWidth()) { compose = false; Nav.tab.value = Tab.People }; GhostBtn("Создать группу", Ic.Chat, Modifier.fillMaxWidth()) { compose = false; Nav.push(Page.New(false)) }; GhostBtn("Создать канал", Ic.Megaphone, Modifier.fillMaxWidth()) { compose = false; Nav.push(Page.New(true)) } }
 }
-
-@Composable private fun FolderBar(modifier: Modifier) { val f by Tg.folders.collectAsState(); val s by Tg.folder.collectAsState(); Folders(f, s, modifier) { Tg.selectFolder(it) } }
-
-@Composable fun Head(title: String) { val conn by Tg.conn.collectAsState(); val l = LocalLook.current
-    Column(Modifier.statusBarsPadding().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp)) { Title(title, 42f); if (conn != Conn.Ready) T(conn.label, 14f, l.sub) } }
-
-@Composable fun ChatsTab() {
-    val chats by Tg.chats.collectAsState(); val conn by Tg.conn.collectAsState(); val l = LocalLook.current; val state = rememberLazyListState(); var menu by remember { mutableStateOf<ChatUi?>(null) }; val folder by Tg.folder.collectAsState(); val open by Nav.chat.collectAsState()
-    LaunchedEffect(folder) { state.scrollToItem(0) }
-    LaunchedEffect(state) { snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to state.layoutInfo.totalItemsCount }.collect { (last, n) -> if (n > 0 && last >= n - 12) Tg.loadMore() } }
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.statusBarsPadding().padding(start = 24.dp, end = 24.dp, top = if (l.ash) 96.dp else 20.dp, bottom = if (l.ash) 8.dp else 14.dp)) { Title("Чаты", 46f); if (conn != Conn.Ready) T(conn.label, 14f, l.sub) }
-        if (!l.ash) FolderBar(Modifier.padding(bottom = 4.dp))
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().clipToBounds(), state, contentPadding = PaddingValues(bottom = if (l.pendant) 26.dp else 10.dp)) {
-            items(chats, key = { it.id }) { c -> ChatRow(c, open == c.id, { menu = c }) { Nav.open(c.id) } }
-            if (chats.isEmpty()) item { T(if (conn == Conn.Ready || conn == Conn.Updating) "Здесь пока нет чатов." else "Чаты появятся, когда будет связь. Если Telegram не открывается без прокси, добавь его: Стиль → Прокси.", 16f, l.sub, Modifier.padding(24.dp)) }
-        }
-    }
-    menu?.let { c -> Sheet({ menu = null }) { Title(c.title, 22f, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-        GhostBtn(if (c.pinned) "Открепить" else "Закрепить", Ic.Pin, Modifier.fillMaxWidth()) { Tg.togglePin(c.id, !c.pinned); menu = null }
-        GhostBtn(if (c.muted) "Включить звук" else "Выключить звук", if (c.muted) Ic.Bell else Ic.Mute, Modifier.fillMaxWidth()) { Tg.setMuted(c.id, !c.muted); menu = null }
-        if (c.unread > 0 || c.markedUnread) GhostBtn("Отметить прочитанным", Ic.Two, Modifier.fillMaxWidth()) { Tg.markRead(c.id); menu = null } } }
-}
-
-@Composable fun rowHeight(): Dp { val l = LocalLook.current; if (!(l.pendant && l.cfg.onChain)) return 74.dp; val p = chainPeriod(l.cfg); return p * kotlin.math.ceil(76.dp / p).toFloat() }
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable fun ChatRow(c: ChatUi, selected: Boolean = false, onLong: () -> Unit = {}, onClick: () -> Unit) {
-    val l = LocalLook.current; val h = rowHeight(); val ink = if (c.typing) (if (l.ash) Color.White else lerp(l.accent, Color.White, .5f)) else l.sub
-    Box(Modifier.fillMaxWidth().height(h).then(if (selected) Modifier.background(l.text.copy(alpha = .07f)) else Modifier).combinedClickable(onLongClick = onLong, onLongClickLabel = "Действия с чатом", onClick = onClick)) {
-        if (l.pendant && l.cfg.onChain) { val w = chainWidth(l.cfg); Chain(Modifier.padding(start = 16.dp + 33.dp - w / 2).width(w).fillMaxHeight(), true) }
-        Row(Modifier.fillMaxSize().padding(start = if (l.pendant) 16.dp else 20.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(c.title, c.pic, c.kind, if (l.pendant) 66.dp else 54.dp, c.online); Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Title(c.title, 19f, Modifier.weight(1f, false)); if (c.muted) I(Ic.Mute, 15.dp, l.sub, "без звука", Modifier.padding(start = 0.dp).offset(x = 6.dp)) }
-                Spacer(Modifier.height(2.dp)); T(c.preview, 14.5f, ink, lines = 1)
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Row(verticalAlignment = Alignment.CenterVertically) { c.outRead?.let { I(if (it) Ic.Two else Ic.One, 15.dp, l.sub, if (it) "прочитано" else "отправлено"); Spacer(Modifier.width(4.dp)) }; T(c.time, 12.5f, l.sub) }
-                Spacer(Modifier.height(5.dp))
-                Box(Modifier.height(26.dp), Alignment.CenterEnd) { if (c.unread > 0 || c.markedUnread) Unread(c.unread, c.muted) else if (c.pinned) I(Ic.Pin, 16.dp, l.sub, "закреплён") }
-            }
-        }
-    }
-}
-
-@Composable fun PeopleTab() {
-    val all by Tg.contacts.collectAsState(); val l = LocalLook.current; val scope = rememberCoroutineScope(); var q by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { Tg.loadContacts() }
-    Column(Modifier.fillMaxSize()) { Head("Контакты"); Field(q, { q = it }, "Имя", Modifier.padding(horizontal = 18.dp), icon = Ic.Search)
-        val list = all.filter { q.isBlank() || it.name.contains(q.trim(), true) }
-        LazyColumn(Modifier.weight(1f).clipToBounds(), contentPadding = PaddingValues(top = 10.dp, bottom = 26.dp)) {
-            items(list, key = { it.userId }) { p -> Row(Modifier.fillMaxWidth().tap { scope.launch { runCatching { Nav.open(Tg.chatWith(p.userId)) }.onFailure { Tg.toast.value = Tg.human(it) } } }.padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(p.name, p.pic, Kind.Person, 52.dp, p.online); Spacer(Modifier.width(14.dp)); Column { Title(p.name, 18f); T(p.status, 14f, l.sub, lines = 1) } } }
-            if (list.isEmpty()) item { T(if (q.isBlank()) "Здесь появятся контакты из твоего аккаунта Telegram." else "Никого не нашлось.", 16f, l.sub, Modifier.padding(24.dp)) } } }
-}
-
-@Composable fun SearchTab() {
-    var q by remember { mutableStateOf("") }; var res by remember { mutableStateOf<List<ChatUi>>(emptyList()) }; var busy by remember { mutableStateOf(false) }; val l = LocalLook.current
-    LaunchedEffect(q) { if (q.isBlank()) { res = emptyList(); busy = false } else { busy = true; delay(300); res = Tg.search(q.trim()); busy = false } }
-    Column(Modifier.fillMaxSize()) { Head("Поиск"); Field(q, { q = it }, "Чат, человек или @имя", Modifier.padding(horizontal = 18.dp), icon = Ic.Search, ime = androidx.compose.ui.text.input.ImeAction.Search)
-        LazyColumn(Modifier.weight(1f).clipToBounds(), contentPadding = PaddingValues(top = 10.dp, bottom = 26.dp)) {
-            items(res, key = { it.id }) { c -> ChatRow(c) { Nav.open(c.id) } }
-            if (res.isEmpty()) item { T(if (q.isBlank()) "Ищет по твоим чатам, контактам и публичным каналам." else if (busy) "Ищу…" else "Ничего не нашлось.", 16f, l.sub, Modifier.padding(24.dp)) } } }
-}
+@Composable fun animateFloatAsStateSoft(v: Float) = androidx.compose.animation.core.animateFloatAsState(v, tween(260), label = "f")

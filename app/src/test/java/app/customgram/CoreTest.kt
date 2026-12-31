@@ -24,10 +24,8 @@ class CoreTest {
 
     @Test fun core() {
         val lib = System.getenv("TDJNI"); Assume.assumeTrue(lib != null && File(lib).exists())
+        Tg.keys = 12345 to "0123456789abcdef0123456789abcdef"
         Tg.start(RuntimeEnvironment.getApplication())
-        await("asks for keys") { Tg.auth.value == Auth.NeedKeys }
-        assertNotNull(Tg.saveKeys("12x", "abc")); assertNotNull(Tg.saveKeys("12345", "zz"))
-        assertNull(Tg.saveKeys("12345", "0123456789abcdef0123456789abcdef"))
         await("asks for phone") { Tg.auth.value == Auth.Phone }
         println("proxy link: " + code { Tg.addProxyLink("https://t.me/proxy?server=127.0.0.1&port=1443&secret=dd0123456789abcdef0123456789abcdef") })
         await("proxy listed") { Tg.proxies.value.any { it.enabled && it.port == 1443 && it.type == "MTProto" } }
@@ -37,12 +35,12 @@ class CoreTest {
         Tg.useProxy(null); await("proxy off") { Tg.proxies.value.none { it.enabled } }
         // Not signed in: every request must cross the Java/C++ border intact and come back as a plain error, not a crash.
         val f = File.createTempFile("test", ".jpg").apply { writeBytes(ByteArray(10)) }
-        Tg.sendText(1, "привет", 5); Tg.sendPhoto(1, f, 10, 10, "подпись"); Tg.sendVoice(1, f, 3, ByteArray(63)); Tg.sendVideo(1, f, 10, 10, 2); Tg.sendDoc(1, f); Tg.editText(1, 2, "x", false); Tg.editText(1, 2, "x", true)
-        Tg.react(1, 2, "👍", true); Tg.delete(1, 2, true); Tg.saveDraft(1, "черновик"); Tg.action(1, true); Tg.resend(1, 2); Tg.loadMore(); Tg.loadContacts(); Tg.togglePin(1, true); Tg.openChat(1); Tg.loadOlder(); Tg.closeChat()
+        Tg.sendText(1, "привет", 5); Tg.sendAll(1, listOf(Tg.photo(f, 10, 10, "подпись"), Tg.video(f, 10, 10, 2), Tg.doc(f)), 5); Tg.sendAll(1, List(12) { Tg.photo(f, 10, 10) }); Tg.sendVoice(1, f, 3, ByteArray(63)); Tg.sendNote(1, f, 480, 5); Tg.sendSticker(1, StickerUi(1, null, "tgs", null, "👍", 512, 512)); Tg.sendGif(1, GifUi(1, null, null, 10, 10, 2)); Tg.forward(1, listOf(3, 2), 2); Tg.pin(1, 2, true); Tg.archive(1, true); Tg.deleteAll(1, listOf(1, 2), true); Tg.editText(1, 2, "x", false); Tg.editText(1, 2, "x", true)
+        Tg.react(1, 2, "👍", true); Tg.delete(1, 2, true); Tg.saveDraft(1, "черновик"); Tg.action(1, true); Tg.resend(1, 2); Tg.loadMore(); Tg.loadContacts(); Tg.togglePin(1, true); Tg.openChat(1); Tg.loadOlder(); Tg.loadNewer(); Tg.jump(5); Tg.toLatest(); Tg.openChat(1, 7); Tg.closeChat()
+        runBlocking { println("more " + More.recent() + More.favorite() + More.sets() + More.gifs() + More.sessions() + More.blocked() + More.ideas() + More.storage() + More.topics(1) + More.shared(1, 0, 0) + More.privacyOf(0) + More.me()) }
+        for (i in More.privacy.indices) println("privacy $i " + code { More.setPrivacy(i, 1) }); println("scope " + code { More.setScope(Kind.Group, true) } + ", folder " + code { More.saveFolder(More.FolderEdit(0, "Тест", contacts = true, chats = listOf(1))) } + ", clear " + code { More.clearFiles() } + ", group " + code { More.newGroup("x", listOf(1)) } + ", channel " + code { More.newChannel("x", "") } + ", photo " + code { More.setPhoto(f) } + ", me " + code { More.saveMe(MeUi(1, "", "", "", "", "", null), "a", "b", "c", "d") })
         println("rights " + runBlocking { Tg.rights(1, 2) } + " search " + runBlocking { Tg.search("тест") })
         println("getMe: " + code { Tg.ask(TdApi.GetMe()) })
-        Tg.changeKeys(); await("asks for keys again") { Tg.auth.value == Auth.NeedKeys }
-        assertNull(Tg.saveKeys("54321", "0123456789abcdef0123456789abcdee")); await("phone again") { Tg.auth.value == Auth.Phone }
         Thread.sleep(500); println("CORE OK")
     }
     private fun <T : Any> fill(o: T): T { o.javaClass.fields.filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) }.forEach { f -> if (f.get(o) == null) when { f.type == String::class.java -> f.set(o, ""); f.type.isArray -> f.set(o, java.lang.reflect.Array.newInstance(f.type.componentType, 0)) } }; return o }
@@ -58,7 +56,7 @@ class CoreTest {
         fun chat(id: Long, t: TdApi.ChatType, title: String, order: Long) = fill(TdApi.Chat()).apply { this.id = id; type = t; this.title = title; permissions = TdApi.ChatPermissions().apply { canSendBasicMessages = true }; notificationSettings = fill(TdApi.ChatNotificationSettings()); positions = arrayOf(TdApi.ChatPosition(TdApi.ChatListMain(), order, false, null)); lastReadOutboxMessageId = 5 }
         send(TdApi.UpdateNewChat(chat(7, TdApi.ChatTypePrivate(7), "Лёха", 10))); send(TdApi.UpdateNewChat(chat(-100, TdApi.ChatTypeSupergroup(100, false), "Гараж", 20)))
         send(TdApi.UpdateSupergroup(fill(TdApi.Supergroup()).apply { id = 100; memberCount = 5; status = TdApi.ChatMemberStatusMember() }))
-        val room = Class.forName("app.customgram.core.Tg\$Room").declaredConstructors.first { it.parameterCount == 1 }.apply { isAccessible = true }.newInstance(-100L); Tg::class.java.getDeclaredField("room").apply { isAccessible = true }.set(Tg, room)
+        val room = Class.forName("app.customgram.core.Tg\$Room").declaredConstructors.first { it.parameterCount == 2 }.apply { isAccessible = true }.newInstance(-100L, 0).also { r -> r.javaClass.getDeclaredField("ready").apply { isAccessible = true }.set(r, true) }; Tg::class.java.getDeclaredField("room").apply { isAccessible = true }.set(Tg, room)
         val all: List<TdApi.MessageContent> = listOf(
             TdApi.MessageText(TdApi.FormattedText("привет https://t.me", arrayOf(TdApi.TextEntity(7, 12, TdApi.TextEntityTypeUrl()), TdApi.TextEntity(0, 900, TdApi.TextEntityTypeBold()))), null, null),
             fill(TdApi.MessagePhoto()).apply { photo = TdApi.Photo(false, null, arrayOf(TdApi.PhotoSize("x", file(1), 800, 600, IntArray(0)))); caption = text("подпись") }, fill(TdApi.MessageVoiceNote()).apply { voiceNote = TdApi.VoiceNote(5, ByteArray(63), "audio/ogg", null, file(2)); caption = text("") },
@@ -68,11 +66,15 @@ class CoreTest {
             fill(TdApi.MessageLocation()).apply { location = TdApi.Location(1.0, 2.0, 0.0) }, fill(TdApi.MessageContact()).apply { contact = fill(TdApi.Contact()) })
         all.forEachIndexed { i, c -> val m = fill(TdApi.Message()).apply { id = i + 1L; chatId = -100; senderId = TdApi.MessageSenderUser(7); isOutgoing = i % 2 == 0; date = 1700000000 + i; content = c; if (i == 3) replyTo = fill(TdApi.MessageReplyToMessage()).apply { chatId = -100; messageId = 1 }; if (i == 4) forwardInfo = TdApi.MessageForwardInfo(TdApi.MessageOriginHiddenUser("Аноним"), 1, null, "") }
             send(TdApi.UpdateNewMessage(m)); send(TdApi.UpdateChatLastMessage(-100, m, arrayOf(TdApi.ChatPosition(TdApi.ChatListMain(), 20, true, null)))); pub.forEach { it.invoke(Tg) } }
-        val o = Tg.open.value!!; assertEquals(all.size, o.msgs.size); assertTrue(o.canWrite); assertEquals("5 участников", o.status); assertEquals(listOf("Гараж", "Лёха"), Tg.chats.value.map { it.title }); assertTrue(Tg.chats.value[0].pinned)
+        val o = Tg.open.value!!; assertEquals(all.size, o.msgs.size); assertTrue(o.canWrite); assertEquals("5 участников", o.status); assertEquals(listOf("Гараж", "Лёха"), Tg.lists.value[0]!!.map { it.title }); assertTrue(Tg.lists.value[0]!![0].pinned)
         o.msgs.forEach { println("MSG ${it.id} ${it.out} ${it.sent} ${it.sender} [${it.text.take(40)}] ${it.body.javaClass.simpleName} re=${it.replyName}/${it.replyText} fwd=${it.forwarded}") }
         send(TdApi.UpdateMessageSendSucceeded(fill(TdApi.Message()).apply { id = 500; chatId = -100; senderId = TdApi.MessageSenderUser(7); content = all[0] }, 1)); send(TdApi.UpdateDeleteMessages(-100, longArrayOf(2, 3), true, false)); pub[0].invoke(Tg)
         assertEquals(500L, Tg.open.value!!.msgs.first().id); assertEquals(all.size - 2, Tg.open.value!!.msgs.size); Tg.closeChat()
     }
     @Test fun wave() { val src = List(200) { it }; val w = TextOf.wave(TextOf.packWave(src)); assertEquals(28, w.size); assertTrue(w.first() < .1f && w.last() > .95f && w.zipWithNext().all { (a, b) -> b >= a }) }
+    /** Album parts share an id and must land in one row; the newest message stays first. */
+    private fun item(i: Long, a: Long): MsgUi { val t = if (i == 7L) "подпись" else ""; return MsgUi(i, 1, true, t, "", 0, album = a, body = Body.Photo(Pic(1, null, null, 100, 100))) }
+    @Test fun albums() { val c = app.customgram.ui.cells(listOf(item(9, 0), item(8, 5), item(7, 5), item(6, 5), item(5, 4), item(4, 0))); assertEquals(listOf(1, 3, 1, 1), c.map { it.msgs.size }); assertEquals("подпись", c[1].main.text); assertEquals(6L, c[1].key)
+        for (n in 1..14) assertEquals(n, app.customgram.ui.split(List(n) { 1f }).sum()) }
     @Test fun words() { assertEquals("1 участник", TextOf.count(1, listOf("участник", "участника", "участников"))); assertEquals("12 участников", TextOf.count(12, listOf("участник", "участника", "участников"))) }
 }

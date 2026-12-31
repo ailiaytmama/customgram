@@ -1,12 +1,19 @@
 # Customgram
 
-Личный неофициальный клиент Telegram для Android. Работает через Telegram API (TDLib) и входит в экосистему Telegram.
+Неофициальный клиент Telegram для Android. Работает через Telegram API (TDLib) и входит в экосистему Telegram.
 
-- `core/` — связь с TDLib, модели, медиа, шифрованное хранилище ключей
-- `ui/` — темы «Пепел», «Кулон», «Своя» и все экраны
-- `jniLibs/arm64-v8a/libtdjni.so` — TDLib 1.8.73, commit 61f2c63ee8aa0020f00d1d937b3eefb47a466767, собрана из официальных исходников с OpenSSL 3.5.10 и NDK 28.2
+- `core/` — связь с TDLib, медиа, настройки аккаунта, обновления из релизов GitHub
+- `ui/` — темы «Пепел», «Кулон», «Своя», жидкое стекло и все экраны
+- `blender/` — сцены на Python для Blender 5.3: улица, цепь, кулон, горящая сигарета, осыпание пепла; `smoke3.py` считает дым
+- `jniLibs/arm64-v8a/libtdjni.so` — TDLib 1.8.73 (commit 61f2c63ee8aa0020f00d1d937b3eefb47a466767) из официальных исходников с OpenSSL 3.5.10 и NDK 28.2
 
-api_id и api_hash вводятся в приложении, в коде их нет.
+## Сборка
 
-Сборка: указать `sdk.dir` в `local.properties`, затем `gradle :app:assembleRelease`.
-`customgram.jks` и `keystore.properties` — ключ подписи. Без него новая версия не установится поверх старой. Не публикуй их.
+1. `local.properties`: `sdk.dir=…`
+2. `secrets.properties`: `api_id=…` и `api_hash=…` с my.telegram.org. Файл в репозиторий не попадает.
+3. `keystore.properties` и `customgram.jks`: ключ подписи, тоже вне репозитория. Без него обновление не встанет поверх старой версии.
+4. `gradle :app:assembleRelease`
+
+## Обновления
+
+Приложение смотрит последний релиз этого репозитория: тег `vX.Y`, APK во вложении, текст релиза показывается как список изменений. Репозиторий для этого должен быть публичным.

@@ -1,0 +1,9 @@
+HSPLapp/customgram/**->**(**)**
+Lapp/customgram/**;
+HSPLandroidx/compose/animation/core/**->**(**)**
+HSPLandroidx/compose/foundation/lazy/**->**(**)**
+HSPLandroidx/compose/foundation/pager/**->**(**)**
+HSPLandroidx/compose/foundation/gestures/**->**(**)**
+HSPLandroidx/compose/foundation/text/**->**(**)**
+HSPLandroidx/compose/ui/graphics/layer/**->**(**)**
+HSPLcoil3/**->**(**)**

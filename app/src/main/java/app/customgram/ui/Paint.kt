@@ -25,7 +25,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.customgram.R
 import app.customgram.core.Tg
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.*
 
@@ -72,10 +71,10 @@ private fun Stone.pend() = when (this) { Stone.Red -> R.drawable.pend_red; Stone
 
 // ---------------------------------------------------------------- motion
 
-/** Seconds, about 30 times a second, only while the screen is visible. */
+/** Seconds, in step with the display (at most 60 times a second to spare the battery), only while the screen is visible. Read it in draw code only. */
 @Composable fun rememberClock(on: Boolean): State<Float> {
     val t = remember { mutableFloatStateOf(3f) }; val owner = LocalLifecycleOwner.current
-    if (on) LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { val z = System.nanoTime() - (t.floatValue * 1e9).toLong(); while (true) { t.floatValue = (System.nanoTime() - z) / 1e9f; delay(33) } } }
+    if (on) LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { var last = withFrameNanos { it }; while (true) withFrameNanos { n -> if (n - last > 14_000_000) { t.floatValue += ((n - last) / 1e9f).coerceAtMost(.05f); last = n } } } }
     return t
 }
 @Composable private fun rememberTilt(on: Boolean): State<Float> {
@@ -84,7 +83,7 @@ private fun Stone.pend() = when (this) { Stone.Red -> R.drawable.pend_red; Stone
         val sm = ctx.getSystemService(SensorManager::class.java); val s = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return@repeatOnLifecycle
         val l = object : SensorEventListener { override fun onAccuracyChanged(a: Sensor?, b: Int) {}
             override fun onSensorChanged(e: SensorEvent) { val v = (e.values[0] / 9.81f).coerceIn(-1f, 1f) * 16f; if (abs(v - tilt.floatValue) > .4f) tilt.floatValue = v } }
-        sm.registerListener(l, s, SensorManager.SENSOR_DELAY_UI); try { kotlinx.coroutines.awaitCancellation() } finally { sm.unregisterListener(l) }
+        sm.registerListener(l, s, SensorManager.SENSOR_DELAY_GAME); try { kotlinx.coroutines.awaitCancellation() } finally { sm.unregisterListener(l) }
     } }
     return tilt
 }
@@ -142,19 +141,11 @@ fun chainPeriod(c: Cfg) = chainWidth(c) * (150f / 90f)
     }
 }
 @Composable private fun Rain(live: Boolean) {
-    val t by rememberClock(live); val drops = remember { val r = kotlin.random.Random(5); List(110) { floatArrayOf(r.nextFloat(), r.nextFloat(), .5f + r.nextFloat(), .04f + r.nextFloat() * .16f) } }
-    Canvas(Modifier.fillMaxSize()) { val d = density
-        for (p in drops) { val y = ((p[1] + t * p[2] * 1.1f) % 1.15f - .1f) * size.height; val x = p[0] * size.width * 1.1f - y * .07f; val l = 26f * d * p[2]
-            drawLine(Color.White.copy(alpha = p[3]), Offset(x, y), Offset(x - l * .07f, y + l), .9f * d) } }
-}
-/** The smoke picture redrawn in thin strips whose sideways shift grows with height, so it keeps flowing. */
-@Composable fun Smoke(modifier: Modifier, live: Boolean) {
-    val img = ImageBitmap.imageResource(R.drawable.smoke); val t by rememberClock(live)
-    Canvas(modifier) { val n = 72; val sh = img.height / n; val k = size.height / img.height; val wpx = (img.width * k).toInt()
-        for (i in 0 until n) { val up = 1f - (i + .5f) / n
-            val dx = up * (sin(up * 5.2f - t * .55f) * 26f + sin(up * 11f - t * .9f) * 9f) * density
-            val y0 = (i * size.height / n).toInt(); val y1 = ((i + 1) * size.height / n).toInt()
-            drawImage(img, IntOffset(0, i * sh), IntSize(img.width, sh), IntOffset(dx.toInt(), y0), IntSize(wpx, y1 - y0), alpha = (.8f + .2f * sin(t * .7f)) * min(1f, (1 - up) * 3 + .55f)) } }
+    val clock = rememberClock(live); val drops = remember { val r = kotlin.random.Random(5); List(4) { g -> List(26) { floatArrayOf(r.nextFloat(), r.nextFloat(), .55f + g * .28f + r.nextFloat() * .2f) } } }; val pts = remember { List(4) { ArrayList<Offset>(52) } }
+    Canvas(Modifier.fillMaxSize()) { val d = density; val t = clock.value
+        drops.forEachIndexed { g, list -> val o = pts[g]; o.clear()
+            for (p in list) { val y = ((p[1] + t * p[2] * 1.05f) % 1.15f - .1f) * size.height; val x = p[0] * size.width * 1.1f - y * .07f; val l = 24f * d * p[2]; o += Offset(x, y); o += Offset(x - l * .07f, y + l) }
+            drawPoints(o, PointMode.Lines, Color.White.copy(alpha = .05f + g * .035f), (.6f + g * .18f) * d, StrokeCap.Round) } }
 }
 
 @Composable fun OwnBack(modifier: Modifier, look: Look) {

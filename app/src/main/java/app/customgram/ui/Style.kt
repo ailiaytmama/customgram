@@ -18,11 +18,13 @@ enum class Metal(val title: String) { Silver("Серебро"), Black("Черн�
     val scene: Int = 0, val fog: Float = .35f, val smoke: Boolean = true, val rain: Boolean = true, val burn: Boolean = true,
     val stone: Stone = Stone.Red, val metal: Metal = Metal.Silver, val chain: Float = .45f, val swing: Boolean = true, val flash: Boolean = true, val onChain: Boolean = true,
     val hue: Float = 205f, val dim: Float = .45f, val photo: String? = null,
+    val glass: Boolean = true, val swipe: Int = 0, val noteFirst: Boolean = false,
 )
 
 object Style {
     val cfg = MutableStateFlow(Cfg())
     private var ctx: Context? = null
+    val app: Context? get() = ctx
     private fun sp() = ctx?.getSharedPreferences("style", Context.MODE_PRIVATE)
     fun load(c: Context) {
         ctx = c.applicationContext
@@ -31,13 +33,14 @@ object Style {
         fun <E : Enum<E>> en(k: String, all: List<E>, def: E) = all.firstOrNull { it.name == j.optString(k) } ?: def
         cfg.value = Cfg(en("theme", Theme.entries, d.theme), j.optInt("bubble", 0), j.optDouble("textSize", 16.0).toFloat(), j.optBoolean("motion", true), j.optInt("scene", 0), j.optDouble("fog", .35).toFloat(),
             j.optBoolean("smoke", true), j.optBoolean("rain", true), j.optBoolean("burn", true), en("stone", Stone.entries, d.stone), en("metal", Metal.entries, d.metal), j.optDouble("chain", .45).toFloat(),
-            j.optBoolean("swing", true), j.optBoolean("flash", true), j.optBoolean("onChain", true), j.optDouble("hue", 205.0).toFloat(), j.optDouble("dim", .45).toFloat(), j.optString("photo").ifBlank { null })
+            j.optBoolean("swing", true), j.optBoolean("flash", true), j.optBoolean("onChain", true), j.optDouble("hue", 205.0).toFloat(), j.optDouble("dim", .45).toFloat(), j.optString("photo").ifBlank { null },
+            j.optBoolean("glass", true), j.optInt("swipe", 0), j.optBoolean("noteFirst", false))
     }
     fun set(f: Cfg.() -> Cfg) {
         val c = cfg.value.f(); cfg.value = c
         sp()?.edit()?.putString("cfg", JSONObject().apply {
             put("theme", c.theme.name); put("bubble", c.bubble); put("textSize", c.textSize.toDouble()); put("motion", c.motion); put("scene", c.scene); put("fog", c.fog.toDouble()); put("smoke", c.smoke); put("rain", c.rain); put("burn", c.burn)
-            put("stone", c.stone.name); put("metal", c.metal.name); put("chain", c.chain.toDouble()); put("swing", c.swing); put("flash", c.flash); put("onChain", c.onChain); put("hue", c.hue.toDouble()); put("dim", c.dim.toDouble()); put("photo", c.photo ?: "")
+            put("stone", c.stone.name); put("metal", c.metal.name); put("chain", c.chain.toDouble()); put("swing", c.swing); put("flash", c.flash); put("onChain", c.onChain); put("hue", c.hue.toDouble()); put("dim", c.dim.toDouble()); put("photo", c.photo ?: ""); put("glass", c.glass); put("swipe", c.swipe); put("noteFirst", c.noteFirst)
         }.toString())?.apply()
     }
 }
